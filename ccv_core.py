@@ -331,8 +331,8 @@ def evaluate(lives, region, rules, method):
         acv = sum(l["avg"] for l in lives) / len(lives)
     _, rate, crystgin = tier_for(acv, region)
     paid_hours = min(hours, rules["max_hours"])
-    valid = (len(lives) >= rules["min_lives"]
-             and rules["min_hours"] <= hours <= rules["max_hours"])
+    # Over the max is fine: the submission form says to enter only the max (e.g. 20:00:00).
+    valid = len(lives) >= rules["min_lives"] and hours >= rules["min_hours"]
     return {"lives": lives, "hours": hours, "acv": acv, "rate": rate,
             "crystgin": crystgin, "paid_hours": paid_hours,
             "pay": rate * paid_hours, "valid": valid,

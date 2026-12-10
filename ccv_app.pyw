@@ -1233,11 +1233,14 @@ class App(ctk.CTk):
 
         strict, capped = core.best_combos(lives, region, rules, method, top=5)
         if strict:
-            self._status_banner("ผ่านกฎครบทุกข้อ", f"≥{rules['min_lives']} ไลฟ์ • {rules['min_hours']:g}–{rules['max_hours']:g} ชม.", GREEN)
+            sub = f"≥{rules['min_lives']} ไลฟ์ • ≥{rules['min_hours']:g} ชม."
+            if strict[0]["over"]:
+                sub += f" • รวมเกิน {rules['max_hours']:g} ชม. → ในฟอร์มใส่ {int(rules['max_hours']):02d}:00:00"
+            self._status_banner("ผ่านกฎ", sub, GREEN)
             results = strict
         else:
-            self._status_banner("ไม่มีชุดไหนผ่านกฎครบ",
-                                f"ด้านล่างคือกรณีทีมงานยอมนับแค่ {rules['max_hours']:g} ชม. (ต้องถามก่อน)", PINK)
+            self._status_banner("ยังไม่มีชุดที่ผ่านเงื่อนไข",
+                                f"ต้องมีอย่างน้อย {rules['min_lives']} ไลฟ์ และรวมอย่างน้อย {rules['min_hours']:g} ชม.", PINK)
             results = capped
 
         if results:
@@ -1289,7 +1292,7 @@ class App(ctk.CTk):
         try:
             lines = [f"OH CCV Calculator {updater.APP_VERSION}",
                      f"Rank {self.rank.get()} / Region {region} / ACV แบบ{'ถ่วงตามชั่วโมง' if method == 'weighted' else 'เฉลี่ยรายไลฟ์'}",
-                     "ผ่านกฎครบ" if ok else f"ไม่มีชุดที่ผ่านกฎครบ (คิดแค่ {rules['max_hours']:g} ชม.)", "",
+                     ("ผ่านกฎ" + (f" (รวมเกิน {rules['max_hours']:g} ชม. ในฟอร์มใส่ {int(rules['max_hours']):02d}:00:00)" if r["over"] else "")) if ok else "ยังไม่มีชุดที่ผ่านเงื่อนไข", "",
                      f"ชุดที่แนะนำ: {len(r['lives'])} ไลฟ์ รวม {core.fmt_hours(r['hours'])} ชม. ACV {r['acv']:.1f}"]
             for l in sorted(r["lives"], key=lambda l: l["no"]):
                 lines.append(f"  #{l['no']}  {core.fmt_hours(l['duration_h'])}  Peak {l.get('peak') or '-'}  "
