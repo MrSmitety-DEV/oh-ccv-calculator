@@ -8,7 +8,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.0.3"
 REPO = "MrSmitety-DEV/oh-ccv-calculator"
 ASSET_NAME = "OH-CCV-Calculator.exe"
 EXE_NAME = "OH-CCV-Calculator.exe"
@@ -73,7 +73,8 @@ def apply_and_restart(new_exe):
         "(timeout /t 1 /nobreak >nul & goto wait)\r\n"
         ":copy\r\n"
         f'copy /Y "{new_exe}" "{current}" >nul || (timeout /t 1 /nobreak >nul & goto copy)\r\n'
-        f'start "" "{current}"\r\n'
+        # explorer starts it like a double-click: fresh environment, nothing inherited
+        f'explorer.exe "{current}"\r\n'
         'del "%~f0"\r\n',
         encoding="utf-8")
     # A one-file .exe passes its private settings (_PYI_*, Tcl/Tk paths inside its temp
