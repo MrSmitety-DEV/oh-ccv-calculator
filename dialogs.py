@@ -156,7 +156,7 @@ class RoundDialog(_Dialog):
 # ---------------------------------------------------------------- settings
 class SettingsDialog(_Dialog):
     def __init__(self, app):
-        super().__init__(app, "ตั้งค่า", "560x620")
+        super().__init__(app, "ตั้งค่า", "560x720")
         self.app = app
         st = app.settings
 
@@ -197,6 +197,18 @@ class SettingsDialog(_Dialog):
         self.login_lbl.pack(side="left", fill="x", expand=True)
         self.login_btn = _btn(lg, "ล็อกอิน Google", self._login, "pink", width=140)
         self.login_btn.pack(side="right")
+        ctk.CTkLabel(self, text="โฟลเดอร์ปลายทางใน Drive (วางลิงก์โฟลเดอร์)", font=F(12), text_color=MUTED,
+                     anchor="w").pack(fill="x", padx=20, pady=(10, 2))
+        pf = ctk.CTkFrame(self, fg_color="transparent")
+        pf.pack(fill="x", padx=20)
+        self.parent_link = tk.StringVar(value=st.get("drive_parent", ""))
+        ctk.CTkEntry(pf, textvariable=self.parent_link, height=34, corner_radius=3, fg_color=CARD2,
+                     border_color=LINE, font=F(11),
+                     placeholder_text="https://drive.google.com/drive/folders/…").pack(side="left", fill="x", expand=True)
+        _btn(pf, "บันทึก/ตรวจ", self._save_parent, width=100, height=34).pack(side="left", padx=(6, 0))
+        self.parent_lbl = ctk.CTkLabel(self, text="ว่างไว้ = สร้างไว้ที่ My Drive", font=F(11),
+                                       text_color=MUTED, anchor="w")
+        self.parent_lbl.pack(fill="x", padx=20)
         self.share = tk.BooleanVar(value=st.get("drive_share", True))
         ctk.CTkSwitch(self, text="แชร์โฟลเดอร์ให้ทุกคนที่มีลิงก์ดูได้", variable=self.share, font=F(12),
                       progress_color=TEAL_D, command=self._save_toggles).pack(anchor="w", padx=20, pady=(12, 0))
@@ -252,6 +264,36 @@ class SettingsDialog(_Dialog):
         else:
             self.login_lbl.configure(text="ยังไม่ได้ล็อกอิน")
             self.login_btn.configure(text="ล็อกอิน Google", command=self._login)
+
+    def _save_parent(self):
+        import gdrive
+        text = self.parent_link.get().strip()
+        fid = gdrive.parse_folder_id(text)
+        if text and not fid:
+            self.parent_lbl.configure(text="ลิงก์ไม่ถูกต้อง ต้องเป็นลิงก์โฟลเดอร์ …/drive/folders/…", text_color=PINK)
+            return
+        self.app.settings["drive_parent"] = text
+        self.app.remember()
+        if not fid:
+            self.parent_lbl.configure(text="ว่างไว้ = สร้างไว้ที่ My Drive", text_color=MUTED)
+            return
+        d = self.app.drive()
+        if not d:
+            self.parent_lbl.configure(text="บันทึกแล้ว (ตั้งค่า client_secret และล็อกอินก่อนจึงตรวจได้)", text_color=MUTED)
+            return
+        self.parent_lbl.configure(text="กำลังตรวจโฟลเดอร์… (ถ้าเบราว์เซอร์เปิดขึ้นมา ให้อนุญาตสิทธิ์ Drive)", text_color=MUTED)
+
+        def work():
+            try:
+                name = d.folder_name(fid)
+                self.after(0, lambda: self.parent_lbl.configure(
+                    text=f"ปลายทาง: {name}  (โฟลเดอร์รอบจะถูกสร้างไว้ข้างในนี้)", text_color=TEAL))
+                self.after(0, self._refresh_drive)
+            except Exception as e:
+                msg = str(e)
+                self.after(0, lambda: self.parent_lbl.configure(text=f"เปิดโฟลเดอร์ไม่ได้: {msg[:90]}",
+                                                                text_color=PINK))
+        threading.Thread(target=work, daemon=True).start()
 
     def _pick_client(self):
         f = filedialog.askopenfilename(parent=self, title="เลือกไฟล์ OAuth client (Desktop app)",

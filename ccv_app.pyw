@@ -101,6 +101,7 @@ class App(ctk.CTk):
         self.drive_info = {}
         self._drive = None
         self._busy_drive = False
+        self._drive_full = None
         self.form_answers = None
         self._bridge = None
         if core.load_rules(self.settings.get("rules_file")) is None:
@@ -489,14 +490,37 @@ class App(ctk.CTk):
         self._drive = None
         return True
 
+    def drive_parent_id(self):
+        import gdrive
+        return gdrive.parse_folder_id(self.settings.get("drive_parent", ""))
+
     def drive(self):
-        if self._drive is None:
+        full = bool(self.drive_parent_id())
+        if self._drive is None or self._drive_full != full:
             cf = self.client_file()
             if not cf:
                 return None
             import gdrive
-            self._drive = gdrive.Drive(cf, SETTINGS.parent / "drive_token.json")
+            self._drive = gdrive.Drive(cf, SETTINGS.parent / "drive_token.json", full_access=full)
+            self._drive_full = full
         return self._drive
+
+    def best_set(self, warn=True):
+        """Lives in the best set (same rule the form uses: mean of each stream's Average)."""
+        rules, region = self.rules(), self.region.get()
+        lives = [r for r in self.records if r.get("use", True)
+                 and r.get("duration_h") and r.get("avg") is not None]
+        if len(lives) < rules["min_lives"]:
+            if warn:
+                messagebox.showwarning(APP_TITLE, f"ต้องมีไลฟ์ที่มีข้อมูลครบอย่างน้อย {rules['min_lives']} ไลฟ์")
+            return None
+        strict, capped = core.best_combos(lives, region, rules, "simple", top=1)
+        best = (strict or capped or [None])[0]
+        if best is None:
+            if warn:
+                messagebox.showwarning(APP_TITLE, "ไม่มีชุดไลฟ์ที่เข้าเงื่อนไขขั้นต่ำ")
+            return None
+        return sorted(best["lives"], key=lambda l: l["no"])
 
     def drive_upload(self, quiet=False, after=None):
         folder = Path(self.folder.get()) if self.folder.get() else None
@@ -511,31 +535,49 @@ class App(ctk.CTk):
             return
         if self._busy_drive:
             return
+        chosen = self.best_set(warn=not quiet)
+        if not chosen:
+            return
+        files = [folder / f for l in chosen for f in l.get("files", []) if (folder / f).exists()]
+        if not files:
+            if not quiet:
+                messagebox.showwarning(APP_TITLE, "ไม่พบไฟล์ภาพของชุดไลฟ์ที่เลือก")
+            return
+        if not quiet:
+            nos = ", ".join(f"#{l['no']}" for l in chosen)
+            dest = "โฟลเดอร์ปลายทางที่ตั้งไว้" if self.drive_parent_id() else "My Drive (ยังไม่ได้ตั้งโฟลเดอร์ปลายทาง)"
+            if not messagebox.askyesno(APP_TITLE, f"อัปภาพของชุดที่ดีที่สุด {nos} ({len(files)} ไฟล์)\n"
+                                                  f"ไปที่ {dest}\nในโฟลเดอร์ชื่อ \"{folder.name}\"\n\n"
+                                                  "ภาพเก่าในโฟลเดอร์ Drive นี้ที่ไม่อยู่ในชุด จะถูกย้ายไปถังขยะ\nอัปเลยไหม?"):
+                return
         self._busy_drive = True
         self.drive_btn.configure(state="disabled", text="กำลังอัป…")
         share = self.settings.get("drive_share", True)
+        parent = self.drive_parent_id()
 
         def prog(i, n, name):
             self.after(0, lambda: (self.status.set(f"อัปขึ้น Drive {i}/{n}: {name}"), self.progress.set(i / n)))
 
         def work():
             try:
-                fid, link = d.upload_folder(folder, folder_id=self.drive_info.get("folder_id"),
-                                            share=share, progress=prog)
-                self.after(0, lambda: (self._drive_done(fid, link, quiet), after and after()))
+                fid, link, removed = d.upload_folder(folder, files, folder_id=self.drive_info.get("folder_id"),
+                                                     parent_id=parent, share=share, progress=prog)
+                self.after(0, lambda: (self._drive_done(fid, link, quiet, len(files), removed),
+                                       after and after()))
             except Exception as e:
                 msg = str(e)
                 self.after(0, lambda: self._drive_fail(msg, quiet))
         threading.Thread(target=work, daemon=True).start()
 
-    def _drive_done(self, fid, link, quiet):
+    def _drive_done(self, fid, link, quiet, n=0, removed=0):
         self._busy_drive = False
         self.drive_btn.configure(state="normal", text="อัปขึ้น Drive")
         self.drive_info.update(folder_id=fid, link=link)
         self.save_cache()
         self.clipboard_clear()
         self.clipboard_append(link)
-        self.status.set(f"อัปขึ้น Drive แล้ว ลิงก์ถูกก๊อปไว้ในคลิปบอร์ด: {link}")
+        extra = f" • ย้ายภาพที่ไม่อยู่ในชุดไปถังขยะ {removed} ไฟล์" if removed else ""
+        self.status.set(f"อัปขึ้น Drive แล้ว {n} ไฟล์{extra} • ลิงก์ถูกก๊อปไว้ในคลิปบอร์ด: {link}")
         if not quiet and messagebox.askyesno(APP_TITLE, f"อัปขึ้น Drive เรียบร้อย\n\n{link}\n\n(ก๊อปลิงก์ไว้แล้ว) เปิดดูในเบราว์เซอร์ไหม?"):
             import webbrowser
             webbrowser.open(link)
@@ -549,19 +591,9 @@ class App(ctk.CTk):
 
     # ------------------------------------------------------------ google form
     def open_form(self):
-        rules, region = self.rules(), self.region.get()
-        lives = [r for r in self.records if r.get("use", True)
-                 and r.get("duration_h") and r.get("avg") is not None]
-        if len(lives) < rules["min_lives"]:
-            messagebox.showwarning(APP_TITLE, f"ต้องมีไลฟ์ที่มีข้อมูลครบอย่างน้อย {rules['min_lives']} ไลฟ์")
-            return
-        strict, capped = core.best_combos(lives, region, rules, "simple", top=1)
-        best = (strict or capped or [None])[0]
-        if best is None:
-            messagebox.showwarning(APP_TITLE, "ไม่มีชุดไลฟ์ที่เข้าเงื่อนไขขั้นต่ำ")
-            return
-        chosen = sorted(best["lives"], key=lambda l: l["no"])
-        dialogs.FormDialog(self, chosen, region, rules["max_hours"])
+        chosen = self.best_set()
+        if chosen:
+            dialogs.FormDialog(self, chosen, self.region.get(), self.rules()["max_hours"])
 
     def start_bridge(self):
         if self._bridge is None:
