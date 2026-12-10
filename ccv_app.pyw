@@ -79,12 +79,12 @@ def chip(parent, text, fg, color=BG, size=12):
 
 
 class App(ctk.CTk):
-    COLS = ("use", "no", "file", "vid", "dur", "peak", "avg", "note")
-    HEAD = {"use": "ใช้", "no": "#", "file": "ไฟล์ภาพ", "vid": "Video ID",
+    COLS = ("use", "no", "file", "link", "dur", "peak", "avg", "note")
+    HEAD = {"use": "ใช้", "no": "#", "file": "ไฟล์ภาพ", "vid": "Video ID", "link": "ลิงก์ไลฟ์",
             "dur": "ความยาว", "peak": "Peak", "avg": "Average", "note": "สถานะ"}
-    WIDTH = {"use": 44, "no": 36, "file": 170, "vid": 120, "dur": 86,
-             "peak": 62, "avg": 72, "note": 150}
-    EDITABLE = {"dur", "peak", "avg", "vid"}
+    WIDTH = {"use": 40, "no": 32, "file": 120, "vid": 105, "link": 225, "dur": 80,
+             "peak": 56, "avg": 70, "note": 110}
+    EDITABLE = {"dur", "peak", "avg", "link"}
     METHODS = {"เฉลี่ยรายไลฟ์ (ตามฟอร์ม)": "simple", "ถ่วงตามชั่วโมง": "weighted"}
     DEFAULT_HOTKEY = "<ctrl>+<alt>+c"
 
@@ -311,8 +311,8 @@ class App(ctk.CTk):
     def _build_body(self):
         body = ctk.CTkFrame(self, fg_color="transparent")
         body.pack(fill="both", expand=True, padx=22, pady=(0, 18))
-        body.grid_columnconfigure(0, weight=11)
-        body.grid_columnconfigure(1, weight=9)
+        body.grid_columnconfigure(0, weight=7, uniform="body")
+        body.grid_columnconfigure(1, weight=3, uniform="body")
         body.grid_rowconfigure(0, weight=1)
 
         # table card
@@ -342,8 +342,8 @@ class App(ctk.CTk):
         for c in self.COLS:
             self.tree.heading(c, text=self.HEAD[c])
             self.tree.column(c, width=self.WIDTH[c], minwidth=30,
-                             anchor="w" if c in ("file", "note") else "center",
-                             stretch=c in ("file", "note"))
+                             anchor="w" if c in ("file", "note", "link") else "center",
+                             stretch=c in ("file", "link", "note"))
         sb = ctk.CTkScrollbar(holder, command=self.tree.yview, fg_color=CARD,
                               button_color=LINE)
         self.tree.configure(yscrollcommand=sb.set)
@@ -354,6 +354,7 @@ class App(ctk.CTk):
         self.tree.tag_configure("off", foreground="#5C6370")
         self.tree.bind("<Button-1>", self.on_click)
         self.tree.bind("<Double-1>", self.on_double)
+        self.tree.bind("<Button-3>", self.on_right)
 
         foot = ctk.CTkFrame(tc, fg_color="transparent")
         foot.pack(fill="x", padx=16, pady=(8, 14))
@@ -677,12 +678,17 @@ class App(ctk.CTk):
                 tags, note = (("odd",) if i % 2 else ()), (r.get("note") or "พร้อม")
             self.tree.insert("", "end", iid=str(i), tags=tags, values=(
                 "✓" if use else "—", i + 1, " + ".join(r.get("files", [])),
-                r.get("video_id") or "",
+                self.live_link(r).replace("https://", "") or "— ดับเบิลคลิกใส่ลิงก์",
                 core.fmt_hours(r["duration_h"]) if r.get("duration_h") else "",
                 "" if r.get("peak") is None else r["peak"],
                 "" if r.get("avg") is None else r["avg"], note))
         n_use = sum(1 for r in self.records if r.get("use", True))
         self.count_chip.configure(text=f"{n_use}/{len(self.records)} ไลฟ์")
+
+    @staticmethod
+    def live_link(r):
+        vid = r.get("video_id") or ""
+        return f"https://youtube.com/live/{vid}" if len(vid) == 11 else ""
 
     def _cell(self, ev):
         if self.tree.identify_region(ev.x, ev.y) != "cell":
@@ -692,11 +698,26 @@ class App(ctk.CTk):
 
     def on_click(self, ev):
         col, row, _ = self._cell(ev)
+        if col == "link" and row:
+            link = self.live_link(self.records[int(row)])
+            if link:
+                self.clipboard_clear()
+                self.clipboard_append(link)
+                self.status.set(f"ก๊อปลิงก์แล้ว: {link}  •  คลิกขวา = เปิดในเบราว์เซอร์  •  ดับเบิลคลิก = แก้ลิงก์")
+            return
         if col == "use" and row:
             r = self.records[int(row)]
             r["use"] = not r.get("use", True)
             self.save_cache()
             self.refresh()
+
+    def on_right(self, ev):
+        col, row, _ = self._cell(ev)
+        if col == "link" and row:
+            link = self.live_link(self.records[int(row)])
+            if link:
+                import webbrowser
+                webbrowser.open(link)
 
     def on_double(self, ev):
         col, row, colid = self._cell(ev)
@@ -707,10 +728,10 @@ class App(ctk.CTk):
                      relief="flat", highlightthickness=2, highlightcolor=TEAL,
                      font=(FONT_NAME, 11, "bold"))
         e.place(x=x, y=y, width=w, height=h)
-        e.insert(0, self.tree.set(row, col))
+        e.insert(0, self.live_link(self.records[int(row)]) if col == "link" else self.tree.set(row, col))
         e.select_range(0, "end")
         e.focus()
-        key = {"dur": "duration_h", "peak": "peak", "avg": "avg", "vid": "video_id"}[col]
+        key = {"dur": "duration_h", "peak": "peak", "avg": "avg", "link": "video_id"}[col]
 
         def commit(_=None):
             val = e.get().strip()
@@ -719,7 +740,7 @@ class App(ctk.CTk):
             try:
                 if val == "":
                     r[key] = None
-                elif col == "vid":
+                elif col == "link":
                     import re as _re
                     m = _re.search(r"(?:v=|/live/|youtu\.be/|/video/)([A-Za-z0-9_-]{11})", val)
                     r[key] = m.group(1) if m else val
