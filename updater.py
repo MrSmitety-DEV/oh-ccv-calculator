@@ -8,7 +8,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 REPO = "MrSmitety-DEV/oh-ccv-calculator"
 ASSET_NAME = "OH-CCV-Calculator.exe"
 EXE_NAME = "OH-CCV-Calculator.exe"
@@ -76,4 +76,10 @@ def apply_and_restart(new_exe):
         f'start "" "{current}"\r\n'
         'del "%~f0"\r\n',
         encoding="utf-8")
-    subprocess.Popen(["cmd", "/c", str(bat)], creationflags=0x08000000)  # CREATE_NO_WINDOW
+    # A one-file .exe passes its private settings (_PYI_*, Tcl/Tk paths inside its temp
+    # folder) to anything it starts. The new .exe must not inherit them, or it looks for
+    # files in the old copy's temp folder, which is gone ("Failed to load Python DLL").
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("_PYI_", "_MEIPASS")) and k not in ("TCL_LIBRARY", "TK_LIBRARY")}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    subprocess.Popen(["cmd", "/c", str(bat)], env=env, creationflags=0x08000000)  # CREATE_NO_WINDOW
