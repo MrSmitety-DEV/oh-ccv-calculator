@@ -218,6 +218,9 @@ class App(ctk.CTk):
         ctk.CTkButton(fr, text="สแกนใหม่", width=84, height=38, corner_radius=3,
                       fg_color=CARD2, hover_color=LINE, border_width=1, border_color=LINE,
                       font=F(12), command=lambda: self.scan(force=True)).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(fr, text="รีเซ็ต", width=70, height=38, corner_radius=3,
+                      fg_color=CARD2, hover_color="#3A1A26", border_width=1, border_color="#5A2236",
+                      text_color="#FFB3C0", font=F(12), command=self.reset_round).pack(side="left", padx=(0, 8))
         ctk.CTkButton(fr, text="ตั้งค่า", width=70, height=38, corner_radius=3,
                       fg_color=CARD2, hover_color=LINE, border_width=1, border_color=LINE,
                       font=F(12), command=lambda: dialogs.SettingsDialog(self)).pack(side="left")
@@ -406,7 +409,7 @@ class App(ctk.CTk):
         self.remember()
 
     # ------------------------------------------------------------ new round / capture
-    def new_round(self):
+    def new_round(self, ref_date=None):
         cur = Path(self.folder.get()) if self.folder.get() else None
         parent = self.settings.get("rounds_parent") or (str(cur.parent) if cur and cur.is_dir() else
                                                           str(Path.home() / "Documents" / "OH CCV"))
@@ -415,7 +418,29 @@ class App(ctk.CTk):
             self.settings["rounds_parent"] = str(path.parent)
             self.open_folder(path)
             self.status.set(f"สร้างโฟลเดอร์รอบใหม่แล้ว: {path.name}  •  กด {snip.pretty(self.hotkey.combo)} เพื่อแคปภาพ")
-        dialogs.RoundDialog(self, parent, created)
+        dialogs.RoundDialog(self, parent, created, ref_date)
+
+    def reset_round(self):
+        """Start a new month: clear the current round from the screen (files on disk stay)."""
+        if not messagebox.askyesno(APP_TITLE, "เริ่มเดือนใหม่?\n\n"
+                                              "จะล้างตาราง ผลลัพธ์ และลิงก์ Drive / ฟอร์มของรอบที่เปิดอยู่ออกจากหน้าจอ\n"
+                                              "ภาพและข้อมูลของรอบเก่ายังอยู่ในโฟลเดอร์เดิม (เปิดกลับมาดูได้)\n"
+                                              "ค่าที่ตั้งไว้ (Discord, ปุ่มลัด, Drive, เรท) ยังอยู่ครบ"):
+            return
+        old = Path(self.folder.get()) if self.folder.get() else None
+        if old and old.is_dir() and not self.settings.get("rounds_parent"):
+            self.settings["rounds_parent"] = str(old.parent)  # new round goes next to the old one
+        self.folder.set("")
+        self.records, self.drive_info, self.form_answers = [], {}, None
+        self.refresh()
+        self._empty_results()
+        self._update_drive_lbl()
+        self.progress.set(0)
+        self.remember()
+        self.status.set("รีเซ็ตแล้ว • สร้างโฟลเดอร์ของรอบใหม่เพื่อเริ่มแคปภาพ")
+        import datetime as _dt
+        # suggest the round that starts after today's (on the 10th that is the next month)
+        self.new_round(_dt.date.today() + _dt.timedelta(days=1))
 
     def set_hotkey(self, combo):
         self.settings["hotkey"] = combo

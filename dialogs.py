@@ -78,11 +78,11 @@ class _Dialog(ctk.CTkToplevel):
 class RoundDialog(_Dialog):
     """Pick start/end dates on calendars, name the folder, create it."""
 
-    def __init__(self, master, parent_dir, on_created):
+    def __init__(self, master, parent_dir, on_created, ref_date=None):
         super().__init__(master, "สร้างโฟลเดอร์รอบใหม่", "640x560")
         from tkcalendar import Calendar
         self.on_created = on_created
-        s, e = current_period()
+        s, e = current_period(ref_date)
 
         self.section("ช่วงวันที่ของรอบ")
         row = ctk.CTkFrame(self, fg_color="transparent")
