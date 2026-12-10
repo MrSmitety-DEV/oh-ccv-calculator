@@ -10,6 +10,28 @@ import itertools
 import json
 import os
 import sys
+import traceback
+
+
+def _fatal(exc_type, exc, tb):
+    """pythonw has no console: write the error to a log and show it in a message box."""
+    text = "".join(traceback.format_exception(exc_type, exc, tb))
+    log = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "MrSmitetyCCV", "crash.log")
+    try:
+        os.makedirs(os.path.dirname(log), exist_ok=True)
+        with open(log, "a", encoding="utf-8") as f:
+            f.write(text + "\n")
+    except Exception:
+        pass
+    msg = f"CCV Calculator เปิดไม่ได้\n\n{exc_type.__name__}: {exc}\n\nรายละเอียดอยู่ที่\n{log}"
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, msg, "CCV Calculator", 0x10)
+    except Exception:
+        sys.__stderr__ and sys.__stderr__.write(text)
+
+
+sys.excepthook = _fatal
 import threading
 import tkinter as tk
 from pathlib import Path
@@ -98,6 +120,18 @@ class App(ctk.CTk):
         self._update_cap_btn()
         if self.settings.get("check_updates", True):
             self.after(1500, self.check_updates)
+
+    def report_callback_exception(self, exc_type, exc, tb):
+        """Errors inside button handlers: log + show instead of failing silently."""
+        text = "".join(traceback.format_exception(exc_type, exc, tb))
+        try:
+            log = SETTINGS.parent / "crash.log"
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with open(log, "a", encoding="utf-8") as f:
+                f.write(text + "\n")
+        except Exception:
+            pass
+        messagebox.showerror(APP_TITLE, f"เกิดข้อผิดพลาด\n{exc_type.__name__}: {exc}\n\n(บันทึกไว้ใน crash.log)")
 
     def _set_icon(self):
         base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets"
