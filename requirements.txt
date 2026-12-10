@@ -6,8 +6,7 @@ Pillow
 customtkinter
 mss
 pynput
-tkcalendar
 google-api-python-client
 google-auth-oauthlib
-playwright
+websocket-client
 tzdata

@@ -33,6 +33,13 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
+      - name: Trim unused data
+        shell: pwsh
+        run: |
+          # google-api-python-client ships ~600 API description files (110 MB); keep the 3 we use
+          $docs = python -c "import googleapiclient,os;print(os.path.join(os.path.dirname(googleapiclient.__file__),'discovery_cache','documents'))"
+          Get-ChildItem $docs -Filter *.json | Where-Object { $_.Name -notin @('drive.v3.json','youtube.v3.json','youtubeAnalytics.v2.json') } | Remove-Item
+
       - name: Build exe
         run: >
           pyinstaller --noconfirm --windowed --onefile
@@ -42,13 +49,16 @@ jobs:
           --add-data "ccv_rules.example.json;."
           --collect-all rapidocr
           --collect-all customtkinter
-          --collect-all tkcalendar
-          --hidden-import babel.numbers
           --hidden-import pynput.keyboard._win32
           --hidden-import pynput.mouse._win32
           --collect-data googleapiclient
-          --collect-all playwright
           --collect-data tzdata
+          --exclude-module playwright
+          --exclude-module tkcalendar
+          --exclude-module babel
+          --exclude-module matplotlib
+          --exclude-module pandas
+          --exclude-module scipy
           ccv_app.pyw
 
       - uses: actions/upload-artifact@v4

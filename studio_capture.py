@@ -1,139 +1,239 @@
-"""Open YouTube Studio in a real Brave/Chrome/Edge window, scroll to the
+"""Open YouTube Studio in a real Brave / Chrome / Edge window, scroll to the
 "Concurrent viewers" card of each live and save a screenshot.
 
-The browser uses its own profile (kept in AppData), so you sign in to YouTube
-there once and it stays signed in. Uses the Chrome or Edge already installed
-on the PC (no extra browser download).
+Talks to the browser directly through its built-in DevTools protocol (no extra
+browser-automation runtime to ship). The browser uses its own profile folder in
+AppData, so you sign in to YouTube there once and it stays signed in.
 """
+import base64
+import json
+import os
+import shutil
+import subprocess
 import time
+import urllib.request
 from pathlib import Path
 
 STUDIO = "https://studio.youtube.com"
 VIEWPORT = {"width": 1600, "height": 1000}
+BROWSERS = {"brave": "Brave", "chrome": "Chrome", "msedge": "Edge"}
 
 
 class NeedLogin(Exception):
     pass
 
 
-def find_brave():
-    """brave.exe in the usual install places (per-user or all users)."""
-    import os
-    for base in (os.environ.get("LOCALAPPDATA"), os.environ.get("PROGRAMFILES"),
-                 os.environ.get("PROGRAMFILES(X86)")):
-        if base:
-            p = Path(base) / "BraveSoftware" / "Brave-Browser" / "Application" / "brave.exe"
-            if p.exists():
-                return p
+def _candidates(name):
+    env = os.environ.get
+    bases = [env("LOCALAPPDATA"), env("PROGRAMFILES"), env("PROGRAMFILES(X86)")]
+    rel = {"brave": Path("BraveSoftware/Brave-Browser/Application/brave.exe"),
+           "chrome": Path("Google/Chrome/Application/chrome.exe"),
+           "msedge": Path("Microsoft/Edge/Application/msedge.exe")}[name]
+    out = [Path(b) / rel for b in bases if b]
+    for exe in {"brave": ["brave-browser", "brave"], "chrome": ["google-chrome", "chromium"],
+                "msedge": ["microsoft-edge"]}[name]:  # Linux / macOS (testing)
+        w = shutil.which(exe)
+        if w:
+            out.append(Path(w))
+    return out
+
+
+def find_browser(name):
+    for p in _candidates(name):
+        if p.exists():
+            return p
     return None
 
 
-BROWSERS = {"brave": "Brave", "chrome": "Chrome", "msedge": "Edge"}
+def find_brave():
+    return find_browser("brave")
 
 
+# ---------------------------------------------------------------- DevTools session
+class _Page:
+    """Minimal DevTools-protocol client for one tab."""
+
+    def __init__(self, ws_url):
+        import websocket
+        self.ws = websocket.create_connection(ws_url, timeout=60, suppress_origin=True)
+        self._id = 0
+
+    def call(self, method, **params):
+        self._id += 1
+        my = self._id
+        self.ws.send(json.dumps({"id": my, "method": method, "params": params}))
+        while True:
+            msg = json.loads(self.ws.recv())
+            if msg.get("id") == my:
+                if "error" in msg:
+                    raise RuntimeError(msg["error"].get("message", str(msg["error"])))
+                return msg.get("result", {})
+
+    def js(self, expr):
+        r = self.call("Runtime.evaluate", expression=expr, returnByValue=True, awaitPromise=True)
+        return r.get("result", {}).get("value")
+
+    def close(self):
+        try:
+            self.ws.close()
+        except Exception:
+            pass
+
+
+class _Browser:
+    def __init__(self, exe, profile):
+        profile.mkdir(parents=True, exist_ok=True)
+        port_file = profile / "DevToolsActivePort"
+        if port_file.exists():
+            port_file.unlink()
+        args = [str(exe), f"--user-data-dir={profile}", "--remote-debugging-port=0",
+                "--no-first-run", "--no-default-browser-check", "--lang=en-US",
+                f"--window-size={VIEWPORT['width']},{VIEWPORT['height'] + 140}", "about:blank"]
+        args[1:1] = os.environ.get("CCV_BROWSER_EXTRA_ARGS", "").split()  # testing hook
+        flags = 0x08000000 if os.name == "nt" else 0  # no console window
+        self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                     creationflags=flags)
+        for _ in range(150):  # the browser writes its DevTools port here when ready
+            if port_file.exists():
+                txt = port_file.read_text().split()
+                if txt:
+                    self.port = int(txt[0])
+                    break
+            if self.proc.poll() is not None:
+                raise RuntimeError("เบราว์เซอร์ปิดตัวทันที (ถ้าหน้าต่างของโปรแกรมเปิดค้างอยู่ ให้ปิดก่อน)")
+            time.sleep(0.2)
+        else:
+            raise RuntimeError("เปิดเบราว์เซอร์ไม่สำเร็จ")
+
+    def page(self):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/json/list", timeout=10) as r:
+            tabs = [t for t in json.loads(r.read()) if t.get("type") == "page"]
+        if not tabs:
+            req = urllib.request.Request(f"http://127.0.0.1:{self.port}/json/new?about:blank", method="PUT")
+            with urllib.request.urlopen(req, timeout=10) as r:
+                tabs = [json.loads(r.read())]
+        p = _Page(tabs[0]["webSocketDebuggerUrl"])
+        p.call("Page.enable")
+        p.call("Emulation.setDeviceMetricsOverride", width=VIEWPORT["width"], height=VIEWPORT["height"],
+               deviceScaleFactor=1, mobile=False)
+        return p
+
+    def close(self):
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/json/version", timeout=3) as r:
+                ws = json.loads(r.read())["webSocketDebuggerUrl"]
+            b = _Page(ws)
+            try:
+                b.call("Browser.close")
+            except Exception:
+                pass
+            b.close()
+        except Exception:
+            pass
+        try:
+            self.proc.wait(10)
+        except Exception:
+            self.proc.kill()
+
+
+# ---------------------------------------------------------------- public API
 class StudioBrowser:
     def __init__(self, profile_root, prefer="brave"):
         self.root = Path(profile_root)
         self.prefer = prefer if prefer in BROWSERS else "brave"
 
-    def _launch(self, pw):
-        order = [self.prefer] + [b for b in BROWSERS if b != self.prefer]
-        last = None
-        for name in order:
-            kw = dict(headless=False, viewport=VIEWPORT, locale="en-US",
-                      chromium_sandbox=True,  # keep the browser's sandbox on (no --no-sandbox)
-                      args=["--disable-blink-features=AutomationControlled", "--lang=en-US"],
-                      ignore_default_args=["--enable-automation"])
-            if name == "brave":
-                exe = find_brave()
-                if not exe:
-                    last = "ไม่พบ Brave ในเครื่อง"
-                    continue
-                kw["executable_path"] = str(exe)
-            else:
-                kw["channel"] = name
-            try:
-                # its own profile folder per browser (separate from your everyday profile)
-                return pw.chromium.launch_persistent_context(str(self.root / name), **kw)
-            except Exception as e:  # not installed / failed → try the next one
-                last = e
-        raise RuntimeError(f"เปิด Brave / Chrome / Edge ไม่ได้: {last}")
+    def _pick(self):
+        for name in [self.prefer] + [b for b in BROWSERS if b != self.prefer]:
+            exe = find_browser(name)
+            if exe:
+                return name, exe
+        raise RuntimeError("ไม่พบ Brave / Chrome / Edge ในเครื่อง")
 
-    # ------------------------------------------------------------ login
+    def _open(self):
+        name, exe = self._pick()
+        return _Browser(exe, self.root / name)  # own profile, separate from everyday browsing
+
     def login(self, on_status=None):
         """Open Studio and wait until the user closes the browser window."""
-        from playwright.sync_api import sync_playwright
-        with sync_playwright() as pw:
-            ctx = self._launch(pw)
-            page = ctx.pages[0] if ctx.pages else ctx.new_page()
-            page.goto(STUDIO)
+        b = self._open()
+        try:
+            p = b.page()
+            p.call("Emulation.clearDeviceMetricsOverride")
+            p.call("Page.navigate", url=STUDIO)
+            p.close()
             if on_status:
                 on_status("ล็อกอิน YouTube ในหน้าต่างเบราว์เซอร์ที่เปิดขึ้นมา เสร็จแล้วปิดหน้าต่างนั้นได้เลย")
-            try:
-                page.wait_for_event("close", timeout=0)
-            except Exception:
-                pass
-            try:
-                ctx.close()
-            except Exception:
-                pass
-
-    # ------------------------------------------------------------ capture
-    @staticmethod
-    def _logged_out(page):
-        return "accounts.google.com" in page.url or "ServiceLogin" in page.url
+            b.proc.wait()
+        finally:
+            if b.proc.poll() is None:
+                b.close()
 
     def capture(self, video_ids, out_dir, on_progress=None, names=None):
         """Screenshot the insights page of every video. Returns {video_id: Path or error str}."""
-        from playwright.sync_api import sync_playwright
         out_dir = Path(out_dir)
         result = {}
-        with sync_playwright() as pw:
-            ctx = self._launch(pw)
-            page = ctx.pages[0] if ctx.pages else ctx.new_page()
-            try:
-                for i, vid in enumerate(video_ids, 1):
-                    if on_progress:
-                        on_progress(i, len(video_ids), vid)
-                    try:
-                        name = (names or {}).get(vid) or f"live_{vid}.png"
-                        result[vid] = self._one(page, vid, out_dir / name)
-                    except NeedLogin:
-                        raise
-                    except Exception as e:
-                        result[vid] = f"แคปไม่สำเร็จ: {str(e).splitlines()[0][:120]}"
-            finally:
+        b = self._open()
+        try:
+            p = b.page()
+            for i, vid in enumerate(video_ids, 1):
+                if on_progress:
+                    on_progress(i, len(video_ids), vid)
                 try:
-                    ctx.close()
-                except Exception:
-                    pass
+                    name = (names or {}).get(vid) or f"live_{vid}.png"
+                    result[vid] = self._one(p, vid, out_dir / name)
+                except NeedLogin:
+                    raise
+                except Exception as e:
+                    result[vid] = f"แคปไม่สำเร็จ: {str(e).splitlines()[0][:120]}"
+            p.close()
+        finally:
+            b.close()
         return result
 
-    def _one(self, page, vid, path):
-        page.goto(f"{STUDIO}/video/{vid}/analytics/hub_overview", wait_until="domcontentloaded")
-        if self._logged_out(page):
+    # ------------------------------------------------------------ one video
+    _FIND = """(() => {
+      const x = document.evaluate("//*[normalize-space(text())='Concurrent viewers']", document, null,
+                                  XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+      if (!x) return null;
+      const r = x.getBoundingClientRect();
+      return {visible: r.width > 0 && r.top >= 0 && r.bottom <= innerHeight};
+    })()"""
+    _CENTER = """(() => {
+      const x = document.evaluate("//*[normalize-space(text())='Concurrent viewers']", document, null,
+                                  XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+      if (x) x.scrollIntoView({block: 'center'});
+      return !!x;
+    })()"""
+
+    @staticmethod
+    def _logged_out(p):
+        href = p.js("location.href") or ""
+        return "accounts.google.com" in href or "ServiceLogin" in href
+
+    def _one(self, p, vid, path, base=STUDIO):
+        p.call("Page.navigate", url=f"{base}/video/{vid}/analytics/hub_overview")
+        time.sleep(3)
+        if self._logged_out(p):
             raise NeedLogin()
-        card = page.get_by_text("Concurrent viewers", exact=True).first
         found = False
-        for _ in range(25):  # the card is further down and loads lazily: scroll until it shows
-            try:
-                card.wait_for(state="visible", timeout=1200)
+        for _ in range(30):  # the card is further down and loads lazily: scroll until it shows
+            st = p.js(self._FIND)
+            if st and st.get("visible"):
                 found = True
                 break
-            except Exception:
-                if self._logged_out(page):
-                    raise NeedLogin()
-                page.mouse.move(VIEWPORT["width"] * 0.55, VIEWPORT["height"] * 0.6)
-                page.mouse.wheel(0, 500)
+            if self._logged_out(p):
+                raise NeedLogin()
+            if st is None:
+                p.call("Input.dispatchMouseEvent", type="mouseWheel", x=VIEWPORT["width"] * 0.55,
+                       y=VIEWPORT["height"] * 0.6, deltaX=0, deltaY=500)
+            else:
+                p.js(self._CENTER)
+            time.sleep(0.8)
         if not found:
             raise RuntimeError("ไม่พบกล่อง Concurrent viewers (Studio ต้องเป็นภาษาอังกฤษ และเป็นวิดีโอไลฟ์)")
-        card.evaluate("e => e.scrollIntoView({block: 'center'})")
-        # wait for the Peak / Average numbers and the chart to finish drawing
-        try:
-            page.get_by_text("Average", exact=True).first.wait_for(state="visible", timeout=8000)
-        except Exception:
-            pass
-        time.sleep(1.5)
+        p.js(self._CENTER)
+        time.sleep(2)  # let the Peak / Average numbers and the chart finish drawing
+        shot = p.call("Page.captureScreenshot", format="png")
         path.parent.mkdir(parents=True, exist_ok=True)
-        page.screenshot(path=str(path))
+        path.write_bytes(base64.b64decode(shot["data"]))
         return path

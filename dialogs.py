@@ -74,35 +74,84 @@ class _Dialog(ctk.CTkToplevel):
                      anchor="w").pack(fill="x", padx=20, pady=(16, 6))
 
 
+# ---------------------------------------------------------------- calendar
+class MiniCalendar(ctk.CTkFrame):
+    """Small month calendar (replaces tkcalendar, which pulls in 36 MB of locale data)."""
+    DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+    def __init__(self, master, date, on_select=None):
+        super().__init__(master, fg_color=CARD, corner_radius=3, border_width=1, border_color=LINE)
+        self.sel = date
+        self.view = date.replace(day=1)
+        self.on_select = on_select
+        head = ctk.CTkFrame(self, fg_color="transparent")
+        head.pack(fill="x", padx=6, pady=(6, 2))
+        ctk.CTkButton(head, text="‹", width=28, height=26, corner_radius=3, fg_color=CARD2,
+                      hover_color=LINE, command=lambda: self._move(-1)).pack(side="left")
+        self.title_lbl = ctk.CTkLabel(head, text="", font=F(13, "bold"), text_color=TEXT)
+        self.title_lbl.pack(side="left", expand=True)
+        ctk.CTkButton(head, text="›", width=28, height=26, corner_radius=3, fg_color=CARD2,
+                      hover_color=LINE, command=lambda: self._move(1)).pack(side="right")
+        self.grid_f = ctk.CTkFrame(self, fg_color="transparent")
+        self.grid_f.pack(padx=6, pady=(0, 6))
+        for c, d in enumerate(self.DAYS):
+            ctk.CTkLabel(self.grid_f, text=d, width=36, font=F(11), text_color=MUTED).grid(row=0, column=c)
+        self.cells = []
+        for r in range(6):
+            for c in range(7):
+                b = ctk.CTkButton(self.grid_f, text="", width=36, height=28, corner_radius=3,
+                                  fg_color="transparent", hover_color=LINE, font=F(12))
+                b.grid(row=r + 1, column=c, padx=1, pady=1)
+                self.cells.append(b)
+        self._render()
+
+    def _move(self, step):
+        m = self.view.month - 1 + step
+        self.view = self.view.replace(year=self.view.year + m // 12, month=m % 12 + 1)
+        self._render()
+
+    def _render(self):
+        self.title_lbl.configure(text=f"{MONTHS[self.view.month - 1]} {self.view.year}")
+        first = self.view - dt.timedelta(days=self.view.weekday())
+        for i, b in enumerate(self.cells):
+            d = first + dt.timedelta(days=i)
+            inside = d.month == self.view.month
+            chosen = d == self.sel
+            b.configure(text=str(d.day), command=lambda d=d: self._pick(d),
+                        fg_color=TEAL_D if chosen else "transparent",
+                        text_color=BG if chosen else (TEXT if inside else "#4A5158"))
+
+    def _pick(self, d):
+        self.sel = d
+        if d.month != self.view.month:
+            self.view = d.replace(day=1)
+        self._render()
+        if self.on_select:
+            self.on_select()
+
+    def selection_get(self):
+        return self.sel
+
+
 # ---------------------------------------------------------------- new round
 class RoundDialog(_Dialog):
     """Pick start/end dates on calendars, name the folder, create it."""
 
     def __init__(self, master, parent_dir, on_created, ref_date=None):
-        super().__init__(master, "สร้างโฟลเดอร์รอบใหม่", "640x560")
-        from tkcalendar import Calendar
+        super().__init__(master, "สร้างโฟลเดอร์รอบใหม่", "660x600")
         self.on_created = on_created
         s, e = current_period(ref_date)
 
         self.section("ช่วงวันที่ของรอบ")
         row = ctk.CTkFrame(self, fg_color="transparent")
         row.pack(padx=20)
-        cal_kw = dict(selectmode="day", locale="en_US", date_pattern="y-mm-dd",
-                      background=CARD2, foreground=TEXT, headersbackground=CARD,
-                      headersforeground=MUTED, normalbackground=CARD, normalforeground=TEXT,
-                      weekendbackground=CARD, weekendforeground=TEXT,
-                      othermonthbackground=BG, othermonthforeground="#4A5158",
-                      othermonthwebackground=BG, othermonthweforeground="#4A5158",
-                      selectbackground=TEAL_D, selectforeground=BG, bordercolor=LINE,
-                      font=("Tahoma", 10), borderwidth=0, showweeknumbers=False)
         self.cals = []
         for label, d in (("เริ่ม", s), ("สิ้นสุด", e)):
             box = ctk.CTkFrame(row, fg_color="transparent")
             box.pack(side="left", padx=8)
             ctk.CTkLabel(box, text=label, font=F(12), text_color=MUTED).pack(anchor="w")
-            c = Calendar(box, year=d.year, month=d.month, day=d.day, **cal_kw)
+            c = MiniCalendar(box, d, on_select=self._update_name)
             c.pack()
-            c.bind("<<CalendarSelected>>", lambda _e: self._update_name())
             self.cals.append(c)
 
         self.section("ชื่อโฟลเดอร์")
