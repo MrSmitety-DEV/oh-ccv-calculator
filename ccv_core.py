@@ -160,7 +160,7 @@ def _load(path):
         return None
 
 
-def _read_badge(path, your_y):
+def _read_badge(path, your_y, side=None):
     """OCR the duration badge (bottom-right of the thumbnail)."""
     import cv2
     im = _load(path)
@@ -168,7 +168,8 @@ def _read_badge(path, your_y):
         return None
     h, w = im.shape[:2]
     y0, y1 = max(0, int(your_y) - 60), max(1, int(your_y) - 8)
-    crop = im[y0:y1, int(w * 0.05):int(w * 0.125)]
+    x1 = int(side) if side else int(w * 0.125)
+    crop = im[y0:y1, max(0, int(x1 * 0.4)):max(1, x1)]
     if crop.size == 0:
         return None
     crop = cv2.resize(crop, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
@@ -227,7 +228,10 @@ def parse_screenshot(path):
             out["video_id"] = m.group(1)
             break
 
-    side = width * 0.12  # left sidebar (thumbnail + title)
+    # left sidebar (thumbnail + title) ends where the main column starts
+    main = [i for i in items if i["t"].lower().startswith(("concurrent", "reach", "engagement",
+                                                           "video insights", "how viewers"))]
+    side = (min(i["x"] for i in main) - 15) if main else width * 0.12
     your = [i for i in items if i["t"].lower().startswith("your video") and i["x"] < side]
     your_y = your[0]["y"] if your else None
 
@@ -241,7 +245,7 @@ def parse_screenshot(path):
     # then fall back to anything duration-like in the sidebar above "Your video"
     dur = None
     if your_y is not None:
-        dur = _read_badge(path, your_y)
+        dur = _read_badge(path, your_y, side)
     if dur is None:
         for i in sorted(items, key=lambda i: i["y"]):
             if i["x"] < side and (your_y is None or i["y"] < your_y):

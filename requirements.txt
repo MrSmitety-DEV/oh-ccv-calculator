@@ -1,4 +1,10 @@
 rapidocr_onnxruntime>=1.3
 opencv-python
 numpy
+Pillow
 customtkinter
+mss
+pynput
+tkcalendar
+google-api-python-client
+google-auth-oauthlib

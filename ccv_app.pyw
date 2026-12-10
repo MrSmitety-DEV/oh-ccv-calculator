@@ -19,35 +19,16 @@ import customtkinter as ctk
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ccv_core as core  # noqa: E402
+import dialogs  # noqa: E402
+import snip  # noqa: E402
+import updater  # noqa: E402
 
 APP_TITLE = "MrSmitety CCV Calculator"
 SETTINGS = Path(os.environ.get("APPDATA", Path.home())) / "MrSmitetyCCV" / "settings.json"
 CACHE_NAME = "ccv_data.json"  # saved inside the screenshot folder
 IMG_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 
-# ---- look
-BG = "#0B0D0F"
-CARD = "#121518"
-CARD2 = "#191D21"
-LINE = "#2B3136"
-TEXT = "#E8EAED"
-MUTED = "#8A93A3"
-TEAL = "#00DCD2"
-TEAL_D = "#00A89F"
-PINK = "#DC1E78"
-PINK_D = "#B0175F"
-RED = "#FF5C6C"
-GREEN = "#3DDC84"
-FONT_NAME = "Leelawadee UI" if sys.platform == "win32" else "Tahoma"
-MONO = "Consolas" if sys.platform == "win32" else "DejaVu Sans Mono"
-
-
-def M(size=13, weight="bold"):
-    return ctk.CTkFont(family=MONO, size=size, weight=weight)
-
-
-def F(size=13, weight="normal"):
-    return ctk.CTkFont(family=FONT_NAME, size=size, weight=weight)
+from theme import *  # noqa: E402,F401,F403
 
 
 def load_settings():
@@ -83,6 +64,7 @@ class App(ctk.CTk):
              "peak": 62, "avg": 72, "note": 150}
     EDITABLE = {"dur", "peak", "avg"}
     METHODS = {"ถ่วงตามชั่วโมง": "weighted", "เฉลี่ยรายไลฟ์": "simple"}
+    DEFAULT_HOTKEY = "<ctrl>+<alt>+c"
 
     def __init__(self):
         ctk.set_appearance_mode("dark")
@@ -94,6 +76,9 @@ class App(ctk.CTk):
 
         self.settings = load_settings()
         self.records = []
+        self.drive_info = {}
+        self._drive = None
+        self._busy_drive = False
         if core.load_rules(self.settings.get("rules_file")) is None:
             core.load_rules()
 
@@ -107,6 +92,10 @@ class App(ctk.CTk):
         if self.settings.get("folder") and Path(self.settings["folder"]).is_dir():
             self.load_cache()
         self._empty_results()
+        self.hotkey = snip.HotKey(self, self.settings.get("hotkey", self.DEFAULT_HOTKEY), self.capture)
+        self._update_cap_btn()
+        if self.settings.get("check_updates", True):
+            self.after(1500, self.check_updates)
 
     def _set_icon(self):
         base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets"
@@ -178,13 +167,19 @@ class App(ctk.CTk):
         ctk.CTkButton(fr, text="เลือก…", width=80, height=38, corner_radius=3,
                       fg_color=CARD2, hover_color=LINE, border_width=1, border_color=LINE,
                       font=F(13), command=self.pick_folder).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(fr, text="รอบใหม่…", width=90, height=38, corner_radius=3,
+                      fg_color=CARD2, hover_color=LINE, border_width=1, border_color=TEAL_D,
+                      text_color=TEAL, font=F(13, "bold"), command=self.new_round).pack(side="left", padx=(0, 8))
         self.scan_btn = ctk.CTkButton(fr, text="สแกนภาพ", width=110, height=38, corner_radius=3,
                                       fg_color=PINK, hover_color=PINK_D, font=F(13, "bold"),
                                       command=self.scan)
         self.scan_btn.pack(side="left", padx=(0, 8))
         ctk.CTkButton(fr, text="สแกนใหม่", width=84, height=38, corner_radius=3,
                       fg_color=CARD2, hover_color=LINE, border_width=1, border_color=LINE,
-                      font=F(12), command=lambda: self.scan(force=True)).pack(side="left")
+                      font=F(12), command=lambda: self.scan(force=True)).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(fr, text="ตั้งค่า", width=70, height=38, corner_radius=3,
+                      fg_color=CARD2, hover_color=LINE, border_width=1, border_color=LINE,
+                      font=F(12), command=lambda: dialogs.SettingsDialog(self)).pack(side="left")
 
         ctk.CTkButton(row, text="คำนวณ", width=150, height=92, corner_radius=3,
                       fg_color=TEAL, hover_color=TEAL_D, text_color=BG,
@@ -292,8 +287,14 @@ class App(ctk.CTk):
         ctk.CTkLabel(top, text="03  ไลฟ์ในรอบนี้", font=F(13, "bold"), text_color=TEAL).pack(side="left")
         self.count_chip = chip(top, "0 ไลฟ์", CARD2, MUTED)
         self.count_chip.pack(side="left", padx=8)
-        ctk.CTkLabel(top, text="ดับเบิลคลิก = แก้ค่า   คลิกช่องใช้ = เอาเข้า/ออก",
-                     font=F(11), text_color=MUTED).pack(side="right")
+        self.drive_btn = ctk.CTkButton(top, text="อัปขึ้น Drive", width=110, height=32, corner_radius=3,
+                                       fg_color=CARD2, hover_color=LINE, border_width=1, border_color=LINE,
+                                       font=F(12), command=self.drive_upload)
+        self.drive_btn.pack(side="right")
+        self.cap_btn = ctk.CTkButton(top, text="แคปภาพ", width=150, height=32, corner_radius=3,
+                                     fg_color=PINK, hover_color=PINK_D, font=F(12, "bold"),
+                                     command=lambda: self.capture(from_button=True))
+        self.cap_btn.pack(side="right", padx=8)
 
         holder = ctk.CTkFrame(tc, fg_color=CARD, corner_radius=0)
         holder.pack(fill="both", expand=True, padx=10)
@@ -321,7 +322,7 @@ class App(ctk.CTk):
                                            progress_color=PINK, fg_color=CARD2)
         self.progress.set(0)
         self.progress.pack(fill="x", pady=(0, 8))
-        self.status = tk.StringVar(value="เลือกโฟลเดอร์ภาพแล้วกด สแกนภาพ")
+        self.status = tk.StringVar(value="เลือกโฟลเดอร์ (หรือ รอบใหม่…) แล้วแคปภาพ / สแกนภาพ  •  ดับเบิลคลิก = แก้ค่า  •  คลิกช่องใช้ = เอาเข้า/ออก")
         ctk.CTkLabel(foot, textvariable=self.status, font=F(12), text_color=MUTED,
                      anchor="w", justify="left", wraplength=640).pack(fill="x")
 
@@ -337,11 +338,171 @@ class App(ctk.CTk):
     def pick_folder(self):
         d = filedialog.askdirectory(initialdir=self.folder.get() or None)
         if d:
-            self.folder.set(d)
-            self.records = []
-            self.load_cache()
-            self.refresh()
-            self._empty_results()
+            self.open_folder(d)
+
+    def open_folder(self, d):
+        self.folder.set(str(d))
+        self.records, self.drive_info = [], {}
+        self.load_cache()
+        self.refresh()
+        self._empty_results()
+        self.remember()
+
+    # ------------------------------------------------------------ new round / capture
+    def new_round(self):
+        cur = Path(self.folder.get()) if self.folder.get() else None
+        parent = self.settings.get("rounds_parent") or (str(cur.parent) if cur and cur.is_dir() else
+                                                          str(Path.home() / "Documents" / "OH CCV"))
+
+        def created(path):
+            self.settings["rounds_parent"] = str(path.parent)
+            self.open_folder(path)
+            self.status.set(f"สร้างโฟลเดอร์รอบใหม่แล้ว: {path.name}  •  กด {snip.pretty(self.hotkey.combo)} เพื่อแคปภาพ")
+        dialogs.RoundDialog(self, parent, created)
+
+    def set_hotkey(self, combo):
+        self.settings["hotkey"] = combo
+        self.remember()
+        self.hotkey.set(combo)
+        self._update_cap_btn()
+
+    def _update_cap_btn(self):
+        self.cap_btn.configure(text=f"แคปภาพ  {snip.pretty(self.hotkey.combo)}")
+
+    def capture(self, from_button=False):
+        if getattr(self, "_snipping", False):
+            return
+        folder = Path(self.folder.get()) if self.folder.get() else None
+        if not folder or not folder.is_dir():
+            self.deiconify()
+            self.lift()
+            if messagebox.askyesno(APP_TITLE, "ยังไม่ได้เลือกโฟลเดอร์ของรอบนี้\nสร้างโฟลเดอร์รอบใหม่เลยไหม?"):
+                self.new_round()
+            return
+        self._snipping = True
+        was_visible = self.state() != "iconic"
+        if from_button:
+            self.iconify()  # get the app out of the way before grabbing the screen
+        self.after(350 if from_button else 50, lambda: self._start_snip(folder, from_button or not was_visible))
+
+    def _start_snip(self, folder, restore):
+        def done(img):
+            self._snipping = False
+            if restore:
+                self.deiconify()
+            if img is None:
+                self.status.set("ยกเลิกการแคปภาพ")
+                return
+            import datetime as _dt
+            name = f"live_{_dt.datetime.now():%Y%m%d_%H%M%S}.png"
+            path = folder / name
+            img.save(path)
+            self.status.set(f"บันทึกภาพแล้ว: {name} กำลังอ่านค่า…")
+            self.scan(after=self._after_capture)
+        try:
+            snip.SnipOverlay(self, done, accent=TEAL)
+        except Exception as e:
+            self._snipping = False
+            if restore:
+                self.deiconify()
+            messagebox.showerror(APP_TITLE, f"แคปหน้าจอไม่ได้: {e}")
+
+    def _after_capture(self):
+        if self.settings.get("drive_auto") and self.client_file():
+            self.drive_upload(quiet=True)
+
+    # ------------------------------------------------------------ updates
+    def check_updates(self, manual=False):
+        def work():
+            try:
+                info = updater.check_latest()
+            except Exception as e:
+                if manual:
+                    self.after(0, lambda: messagebox.showwarning(APP_TITLE, f"เช็คอัปเดตไม่ได้: {e}"))
+                return
+            if info is None:
+                if manual:
+                    self.after(0, lambda: messagebox.showinfo(APP_TITLE, f"ใช้เวอร์ชันล่าสุดอยู่แล้ว ({updater.APP_VERSION})"))
+                return
+            if not manual and self.settings.get("skip_version") == info["version"]:
+                return
+            self.after(0, lambda: dialogs.UpdateDialog(self, info))
+        threading.Thread(target=work, daemon=True).start()
+
+    # ------------------------------------------------------------ google drive
+    def client_file(self):
+        p = SETTINGS.parent / "client_secret.json"
+        return p if p.exists() else None
+
+    def set_client_file(self, f):
+        import gdrive
+        if not gdrive.check_client_file(f):
+            messagebox.showerror(APP_TITLE, "ไฟล์นี้ไม่ใช่ OAuth client แบบ Desktop app\n(ต้องเป็นไฟล์ที่มีคำว่า \"installed\" อยู่ข้างใน)")
+            return False
+        dst = SETTINGS.parent / "client_secret.json"
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_text(Path(f).read_text(encoding="utf-8"), encoding="utf-8")
+        self._drive = None
+        return True
+
+    def drive(self):
+        if self._drive is None:
+            cf = self.client_file()
+            if not cf:
+                return None
+            import gdrive
+            self._drive = gdrive.Drive(cf, SETTINGS.parent / "drive_token.json")
+        return self._drive
+
+    def drive_upload(self, quiet=False):
+        folder = Path(self.folder.get()) if self.folder.get() else None
+        if not folder or not folder.is_dir():
+            messagebox.showwarning(APP_TITLE, "เลือกโฟลเดอร์ของรอบก่อนครับ")
+            return
+        d = self.drive()
+        if d is None:
+            if not quiet:
+                messagebox.showinfo(APP_TITLE, "ต้องตั้งค่า Google Drive ก่อน (ทำครั้งเดียว)\nเปิดหน้าตั้งค่าให้นะครับ")
+                dialogs.SettingsDialog(self)
+            return
+        if self._busy_drive:
+            return
+        self._busy_drive = True
+        self.drive_btn.configure(state="disabled", text="กำลังอัป…")
+        share = self.settings.get("drive_share", True)
+
+        def prog(i, n, name):
+            self.after(0, lambda: (self.status.set(f"อัปขึ้น Drive {i}/{n}: {name}"), self.progress.set(i / n)))
+
+        def work():
+            try:
+                fid, link = d.upload_folder(folder, folder_id=self.drive_info.get("folder_id"),
+                                            share=share, progress=prog,
+                                            extra_files=("ccv_result.txt",))
+                self.after(0, lambda: self._drive_done(fid, link, quiet))
+            except Exception as e:
+                msg = str(e)
+                self.after(0, lambda: self._drive_fail(msg, quiet))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _drive_done(self, fid, link, quiet):
+        self._busy_drive = False
+        self.drive_btn.configure(state="normal", text="อัปขึ้น Drive")
+        self.drive_info = {"folder_id": fid, "link": link}
+        self.save_cache()
+        self.clipboard_clear()
+        self.clipboard_append(link)
+        self.status.set(f"อัปขึ้น Drive แล้ว ลิงก์ถูกก๊อปไว้ในคลิปบอร์ด: {link}")
+        if not quiet and messagebox.askyesno(APP_TITLE, f"อัปขึ้น Drive เรียบร้อย\n\n{link}\n\n(ก๊อปลิงก์ไว้แล้ว) เปิดดูในเบราว์เซอร์ไหม?"):
+            import webbrowser
+            webbrowser.open(link)
+
+    def _drive_fail(self, msg, quiet):
+        self._busy_drive = False
+        self.drive_btn.configure(state="normal", text="อัปขึ้น Drive")
+        self.status.set(f"อัปขึ้น Drive ไม่สำเร็จ: {msg}")
+        if not quiet:
+            messagebox.showerror(APP_TITLE, f"อัปขึ้น Drive ไม่สำเร็จ\n{msg}")
 
     def cache_path(self):
         return Path(self.folder.get()) / CACHE_NAME
@@ -350,6 +511,7 @@ class App(ctk.CTk):
         try:
             data = json.loads(self.cache_path().read_text(encoding="utf-8"))
             self.records = data.get("records", [])
+            self.drive_info = data.get("drive", {})
             self.refresh()
             self.status.set(f"โหลดข้อมูลที่เคยสแกนไว้ {len(self.records)} ไลฟ์ — กด สแกนภาพ ถ้ามีภาพใหม่")
         except Exception:
@@ -357,7 +519,7 @@ class App(ctk.CTk):
 
     def save_cache(self):
         try:
-            self.cache_path().write_text(json.dumps({"records": self.records},
+            self.cache_path().write_text(json.dumps({"records": self.records, "drive": self.drive_info},
                                                     ensure_ascii=False, indent=1),
                                          encoding="utf-8")
         except Exception as e:
@@ -373,7 +535,7 @@ class App(ctk.CTk):
         save_settings(self.settings)
 
     # ------------------------------------------------------------ scanning
-    def scan(self, force=False):
+    def scan(self, force=False, after=None):
         folder = Path(self.folder.get())
         if not folder.is_dir():
             messagebox.showwarning(APP_TITLE, "เลือกโฟลเดอร์ภาพก่อนครับ")
@@ -403,11 +565,11 @@ class App(ctk.CTk):
                 r["file"] = p.name
                 raw.append(r)
                 self.after(0, self.progress.set, i / max(1, len(todo)))
-            self.after(0, self._scan_done, raw, force, {p.name for p in files})
+            self.after(0, self._scan_done, raw, force, {p.name for p in files}, after)
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _scan_done(self, raw, force, present):
+    def _scan_done(self, raw, force, present, after=None):
         old = [] if force else [r for r in self.records
                                 if any(f in present for f in r.get("files", []))]
         old_flat = [{**r, "file": " + ".join(r["files"])} for r in old]
@@ -430,6 +592,8 @@ class App(ctk.CTk):
         if bad:
             msg += f"  •  {bad} แถวขาดข้อมูล (แถวสีแดง) ดับเบิลคลิกเพื่อกรอกเอง หรือคลิก ✓ เพื่อตัดออก"
         self.status.set(msg)
+        if after:
+            after()
 
     # ------------------------------------------------------------ table
     def refresh(self):

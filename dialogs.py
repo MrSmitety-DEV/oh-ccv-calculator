@@ -1,0 +1,330 @@
+"""Dialogs: new round folder (calendar), settings, update prompt."""
+import datetime as dt
+import threading
+import tkinter as tk
+import webbrowser
+from pathlib import Path
+from tkinter import filedialog, messagebox
+
+import customtkinter as ctk
+
+import snip
+import updater
+from theme import BG, CARD, CARD2, F, LINE, M, MUTED, PINK, PINK_D, TEAL, TEAL_D, TEXT
+
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+GUIDE_URL = f"https://github.com/{updater.REPO}#google-drive"
+
+
+def fmt_date(d):
+    return f"{d.day} {MONTHS[d.month - 1]} {d.year}"
+
+
+def round_name(a, b):
+    return f"{fmt_date(a)} - {fmt_date(b)}"
+
+
+def current_period(today=None, start_day=11):
+    """Activity window: start_day of this month → start_day-1 of next month."""
+    t = today or dt.date.today()
+    if t.day >= start_day:
+        s = t.replace(day=start_day)
+    else:
+        prev = (t.replace(day=1) - dt.timedelta(days=1))
+        s = prev.replace(day=start_day)
+    nm = (s.replace(day=28) + dt.timedelta(days=4)).replace(day=1)
+    return s, nm.replace(day=start_day - 1)
+
+
+def _btn(parent, text, cmd, kind="ghost", **kw):
+    style = {"ghost": dict(fg_color=CARD2, hover_color=LINE, border_width=1, border_color=LINE,
+                           text_color=TEXT),
+             "pink": dict(fg_color=PINK, hover_color=PINK_D, text_color=TEXT),
+             "teal": dict(fg_color=TEAL, hover_color=TEAL_D, text_color=BG)}[kind]
+    kw.setdefault("height", 36)
+    return ctk.CTkButton(parent, text=text, command=cmd, corner_radius=3,
+                         font=F(12, "bold" if kind != "ghost" else "normal"), **style, **kw)
+
+
+class _Dialog(ctk.CTkToplevel):
+    def __init__(self, master, title, size):
+        super().__init__(master, fg_color=BG)
+        self.title(title)
+        w, h = (int(v) for v in size.split("x"))
+        try:
+            master.update_idletasks()
+            x = master.winfo_rootx() + (master.winfo_width() - w) // 2
+            y = master.winfo_rooty() + max(0, (master.winfo_height() - h) // 3)
+            self.geometry(f"{size}+{max(0, x)}+{max(0, y)}")
+        except tk.TclError:
+            self.geometry(size)
+        self.resizable(False, False)
+        self.transient(master)
+        self.after(50, self._modal)
+
+    def _modal(self):
+        try:
+            self.grab_set()
+            self.focus_force()
+        except tk.TclError:
+            pass
+
+    def section(self, text):
+        ctk.CTkLabel(self, text=text, font=F(12, "bold"), text_color=TEAL,
+                     anchor="w").pack(fill="x", padx=20, pady=(16, 6))
+
+
+# ---------------------------------------------------------------- new round
+class RoundDialog(_Dialog):
+    """Pick start/end dates on calendars, name the folder, create it."""
+
+    def __init__(self, master, parent_dir, on_created):
+        super().__init__(master, "สร้างโฟลเดอร์รอบใหม่", "640x560")
+        from tkcalendar import Calendar
+        self.on_created = on_created
+        s, e = current_period()
+
+        self.section("ช่วงวันที่ของรอบ")
+        row = ctk.CTkFrame(self, fg_color="transparent")
+        row.pack(padx=20)
+        cal_kw = dict(selectmode="day", locale="en_US", date_pattern="y-mm-dd",
+                      background=CARD2, foreground=TEXT, headersbackground=CARD,
+                      headersforeground=MUTED, normalbackground=CARD, normalforeground=TEXT,
+                      weekendbackground=CARD, weekendforeground=TEXT,
+                      othermonthbackground=BG, othermonthforeground="#4A5158",
+                      othermonthwebackground=BG, othermonthweforeground="#4A5158",
+                      selectbackground=TEAL_D, selectforeground=BG, bordercolor=LINE,
+                      font=("Tahoma", 10), borderwidth=0, showweeknumbers=False)
+        self.cals = []
+        for label, d in (("เริ่ม", s), ("สิ้นสุด", e)):
+            box = ctk.CTkFrame(row, fg_color="transparent")
+            box.pack(side="left", padx=8)
+            ctk.CTkLabel(box, text=label, font=F(12), text_color=MUTED).pack(anchor="w")
+            c = Calendar(box, year=d.year, month=d.month, day=d.day, **cal_kw)
+            c.pack()
+            c.bind("<<CalendarSelected>>", lambda _e: self._update_name())
+            self.cals.append(c)
+
+        self.section("ชื่อโฟลเดอร์")
+        self.name = tk.StringVar(value=round_name(s, e))
+        ctk.CTkEntry(self, textvariable=self.name, height=38, corner_radius=3, fg_color=CARD2,
+                     border_color=LINE, font=F(14, "bold")).pack(fill="x", padx=20)
+
+        self.section("สร้างไว้ใน")
+        pr = ctk.CTkFrame(self, fg_color="transparent")
+        pr.pack(fill="x", padx=20)
+        self.parent = tk.StringVar(value=str(parent_dir))
+        ctk.CTkEntry(pr, textvariable=self.parent, height=36, corner_radius=3, fg_color=CARD2,
+                     border_color=LINE, font=F(12)).pack(side="left", fill="x", expand=True, padx=(0, 8))
+        _btn(pr, "เลือก…", self._pick_parent, width=80).pack(side="left")
+
+        foot = ctk.CTkFrame(self, fg_color="transparent")
+        foot.pack(fill="x", padx=20, pady=20, side="bottom")
+        _btn(foot, "สร้างและใช้โฟลเดอร์นี้", self._create, "teal", width=200).pack(side="right")
+        _btn(foot, "ยกเลิก", self.destroy, width=90).pack(side="right", padx=8)
+
+    def _dates(self):
+        return [c.selection_get() for c in self.cals]
+
+    def _update_name(self):
+        a, b = self._dates()
+        if b < a:
+            a, b = b, a
+        self.name.set(round_name(a, b))
+
+    def _pick_parent(self):
+        d = filedialog.askdirectory(initialdir=self.parent.get() or None, parent=self)
+        if d:
+            self.parent.set(d)
+
+    def _create(self):
+        name = self.name.get().strip()
+        bad = set('\\/:*?"<>|')
+        if not name or any(ch in bad for ch in name):
+            messagebox.showwarning("ชื่อโฟลเดอร์", 'ชื่อโฟลเดอร์ห้ามว่าง และห้ามมี \\ / : * ? " < > |', parent=self)
+            return
+        path = Path(self.parent.get()) / name
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            messagebox.showerror("สร้างโฟลเดอร์ไม่ได้", str(e), parent=self)
+            return
+        self.destroy()
+        self.on_created(path)
+
+
+# ---------------------------------------------------------------- settings
+class SettingsDialog(_Dialog):
+    def __init__(self, app):
+        super().__init__(app, "ตั้งค่า", "560x620")
+        self.app = app
+        st = app.settings
+
+        # hotkey
+        self.section("ปุ่มลัดแคปภาพ")
+        hk = ctk.CTkFrame(self, fg_color="transparent")
+        hk.pack(fill="x", padx=20)
+        self.hk_lbl = ctk.CTkLabel(hk, text=snip.pretty(st.get("hotkey", app.DEFAULT_HOTKEY)),
+                                   font=M(16), text_color=TEXT, fg_color=CARD2, corner_radius=3,
+                                   width=200, height=36)
+        self.hk_lbl.pack(side="left")
+        self.hk_btn = _btn(hk, "ตั้งปุ่มใหม่", self._record, width=110)
+        self.hk_btn.pack(side="left", padx=8)
+        ctk.CTkLabel(self, text="ใช้ได้ตอนที่โปรแกรมอื่นเปิดอยู่ด้านหน้า ต้องมี Ctrl / Alt / Shift หรือใช้ปุ่ม F1–F12",
+                     font=F(11), text_color=MUTED, anchor="w").pack(fill="x", padx=20, pady=(4, 0))
+
+        # updates
+        self.section("อัปเดตโปรแกรม")
+        up = ctk.CTkFrame(self, fg_color="transparent")
+        up.pack(fill="x", padx=20)
+        self.chk_upd = tk.BooleanVar(value=st.get("check_updates", True))
+        ctk.CTkSwitch(up, text="เช็คอัปเดตตอนเปิดโปรแกรม", variable=self.chk_upd, font=F(12),
+                      progress_color=TEAL_D, command=self._save_toggles).pack(side="left")
+        _btn(up, "เช็คตอนนี้", lambda: app.check_updates(manual=True), width=100).pack(side="right")
+        ctk.CTkLabel(self, text=f"เวอร์ชันที่ใช้อยู่ {updater.APP_VERSION}", font=F(11),
+                     text_color=MUTED, anchor="w").pack(fill="x", padx=20, pady=(4, 0))
+
+        # google drive
+        self.section("Google Drive")
+        cf = ctk.CTkFrame(self, fg_color="transparent")
+        cf.pack(fill="x", padx=20)
+        self.client_lbl = ctk.CTkLabel(cf, text="", font=F(12), text_color=MUTED, anchor="w")
+        self.client_lbl.pack(side="left", fill="x", expand=True)
+        _btn(cf, "เลือกไฟล์ client_secret…", self._pick_client, width=180).pack(side="right")
+        lg = ctk.CTkFrame(self, fg_color="transparent")
+        lg.pack(fill="x", padx=20, pady=(8, 0))
+        self.login_lbl = ctk.CTkLabel(lg, text="", font=F(12), text_color=TEXT, anchor="w")
+        self.login_lbl.pack(side="left", fill="x", expand=True)
+        self.login_btn = _btn(lg, "ล็อกอิน Google", self._login, "pink", width=140)
+        self.login_btn.pack(side="right")
+        self.share = tk.BooleanVar(value=st.get("drive_share", True))
+        ctk.CTkSwitch(self, text="แชร์โฟลเดอร์ให้ทุกคนที่มีลิงก์ดูได้", variable=self.share, font=F(12),
+                      progress_color=TEAL_D, command=self._save_toggles).pack(anchor="w", padx=20, pady=(12, 0))
+        self.auto_up = tk.BooleanVar(value=st.get("drive_auto", False))
+        ctk.CTkSwitch(self, text="อัปขึ้น Drive อัตโนมัติหลังแคปภาพ", variable=self.auto_up, font=F(12),
+                      progress_color=TEAL_D, command=self._save_toggles).pack(anchor="w", padx=20, pady=(8, 0))
+        link = ctk.CTkLabel(self, text="วิธีสร้างไฟล์ client_secret.json (ทำครั้งเดียว)", font=F(11, "bold"),
+                            text_color=TEAL, cursor="hand2", anchor="w")
+        link.pack(fill="x", padx=20, pady=(10, 0))
+        link.bind("<Button-1>", lambda e: webbrowser.open(GUIDE_URL))
+
+        _btn(self, "ปิด", self.destroy, "teal", width=100).pack(side="bottom", anchor="e", padx=20, pady=20)
+        self._refresh_drive()
+
+    # hotkey recording
+    def _record(self):
+        self.hk_lbl.configure(text="กดปุ่มที่ต้องการ…", text_color=PINK)
+        self.app.hotkey.stop()
+        self.bind("<KeyPress>", self._got_key)
+        self.focus_force()
+
+    def _got_key(self, e):
+        if e.keysym == "Escape":
+            combo = self.app.settings.get("hotkey", self.app.DEFAULT_HOTKEY)
+        else:
+            combo = snip.combo_from_event(e)
+            if not combo:
+                return
+        self.unbind("<KeyPress>")
+        self.app.set_hotkey(combo)
+        self.hk_lbl.configure(text=snip.pretty(combo), text_color=TEXT)
+
+    def _save_toggles(self):
+        self.app.settings.update(check_updates=self.chk_upd.get(), drive_share=self.share.get(),
+                                 drive_auto=self.auto_up.get())
+        self.app.remember()
+
+    # drive
+    def _refresh_drive(self):
+        cf = self.app.client_file()
+        self.client_lbl.configure(text=("ไฟล์ client: พร้อมใช้" if cf else "ยังไม่ได้เลือกไฟล์ client_secret.json"),
+                                  text_color=TEAL if cf else PINK)
+        d = self.app.drive()
+        if d and d.logged_in():
+            self.login_lbl.configure(text="ล็อกอินแล้ว")
+            self.login_btn.configure(text="ออกจากระบบ", command=self._logout)
+
+            def who():
+                mail = d.account_email()
+                if mail:
+                    self.after(0, lambda: self.login_lbl.configure(text=f"ล็อกอินแล้ว: {mail}"))
+            threading.Thread(target=who, daemon=True).start()
+        else:
+            self.login_lbl.configure(text="ยังไม่ได้ล็อกอิน")
+            self.login_btn.configure(text="ล็อกอิน Google", command=self._login)
+
+    def _pick_client(self):
+        f = filedialog.askopenfilename(parent=self, title="เลือกไฟล์ OAuth client (Desktop app)",
+                                       filetypes=[("JSON", "*.json")])
+        if f and self.app.set_client_file(f):
+            self._refresh_drive()
+
+    def _login(self):
+        d = self.app.drive()
+        if not d:
+            messagebox.showinfo("Google Drive", "เลือกไฟล์ client_secret.json ก่อนครับ", parent=self)
+            return
+        self.login_lbl.configure(text="รอล็อกอินในเบราว์เซอร์…")
+
+        def work():
+            try:
+                d.login()
+                self.after(0, self._refresh_drive)
+            except Exception as e:
+                self.after(0, lambda: (self.login_lbl.configure(text="ล็อกอินไม่สำเร็จ"),
+                                       messagebox.showerror("Google Drive", str(e), parent=self)))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _logout(self):
+        d = self.app.drive()
+        if d:
+            d.logout()
+        self._refresh_drive()
+
+
+# ---------------------------------------------------------------- update prompt
+class UpdateDialog(_Dialog):
+    def __init__(self, app, info):
+        super().__init__(app, "มีเวอร์ชันใหม่", "520x420")
+        self.app, self.info = app, info
+        ctk.CTkLabel(self, text=f"เวอร์ชัน {info['version']} พร้อมให้อัปเดต", font=F(17, "bold"),
+                     text_color=TEXT, anchor="w").pack(fill="x", padx=20, pady=(20, 2))
+        ctk.CTkLabel(self, text=f"ตอนนี้ใช้ {updater.APP_VERSION}", font=F(11),
+                     text_color=MUTED, anchor="w").pack(fill="x", padx=20)
+        box = ctk.CTkTextbox(self, height=180, fg_color=CARD, border_color=LINE, border_width=1,
+                             corner_radius=3, font=F(12))
+        box.pack(fill="both", expand=True, padx=20, pady=12)
+        box.insert("1.0", info.get("notes") or "(ไม่มีรายละเอียด)")
+        box.configure(state="disabled")
+        self.bar = ctk.CTkProgressBar(self, height=4, corner_radius=0, progress_color=PINK, fg_color=CARD2)
+        self.bar.set(0)
+        self.bar.pack(fill="x", padx=20)
+        foot = ctk.CTkFrame(self, fg_color="transparent")
+        foot.pack(fill="x", padx=20, pady=16)
+        self.go = _btn(foot, "อัปเดตเลย", self._update, "teal", width=120)
+        self.go.pack(side="right")
+        _btn(foot, "ไว้ทีหลัง", self.destroy, width=90).pack(side="right", padx=8)
+        _btn(foot, "ข้ามเวอร์ชันนี้", self._skip, width=110).pack(side="left")
+
+    def _skip(self):
+        self.app.settings["skip_version"] = self.info["version"]
+        self.app.remember()
+        self.destroy()
+
+    def _update(self):
+        if not updater.is_frozen() or not self.info.get("url"):
+            webbrowser.open(self.info["page"])  # running from source: open the release page
+            self.destroy()
+            return
+        self.go.configure(state="disabled", text="กำลังโหลด…")
+
+        def work():
+            try:
+                new_dir = updater.download_and_stage(
+                    self.info["url"], progress=lambda p: self.after(0, self.bar.set, p))
+                updater.apply_and_restart(new_dir)
+                self.after(0, self.app.destroy)
+            except Exception as e:
+                self.after(0, lambda: (messagebox.showerror("อัปเดตไม่สำเร็จ", str(e), parent=self),
+                                       self.go.configure(state="normal", text="อัปเดตเลย")))
+        threading.Thread(target=work, daemon=True).start()
