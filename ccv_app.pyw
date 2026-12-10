@@ -637,7 +637,11 @@ class App(ctk.CTk):
                     raise RuntimeError("ไม่พบไลฟ์ที่จบแล้วในช่วงนี้")
                 stats = y.concurrent([l["video_id"] for l in lives], s)
                 names = {l["video_id"]: f"live_{l['video_id']}.png" for l in lives}
-                todo = [v for v in names if not (folder / names[v]).exists()]
+                kw = self.settings.get("game_keywords", core.DEFAULT_GAME_KEYWORDS)
+                other = {l["video_id"] for l in lives if self.settings.get("game_filter", True)
+                         and core.game_match(l.get("text", ""), kw) is False}
+                # lives of other games: no screenshot, and they come in unticked
+                todo = [v for v in names if v not in other and not (folder / names[v]).exists()]
                 shots = {}
                 if todo:
                     say(f"เปิด YouTube Studio เพื่อแคปภาพ {len(todo)} ไลฟ์…")
@@ -662,13 +666,13 @@ class App(ctk.CTk):
                         form_link, _ = discord_link.fetch_from_channel(tok, ch)
                     except Exception:
                         pass
-                self.after(0, lambda: self._autopilot_apply(lives, stats, names, shots, ocr, form_link, auto, on_done))
+                self.after(0, lambda: self._autopilot_apply(lives, stats, names, shots, ocr, form_link, auto, on_done, other))
             except Exception as ex:
                 msg = str(ex)
                 self.after(0, lambda: self._autopilot_fail(msg, auto))
         threading.Thread(target=work, daemon=True).start()
 
-    def _autopilot_apply(self, lives, stats, names, shots, ocr, form_link, auto, on_done):
+    def _autopilot_apply(self, lives, stats, names, shots, ocr, form_link, auto, on_done, other=()):
         folder = Path(self.folder.get())
         by_id = {r.get("video_id"): r for r in self.records if r.get("video_id")}
         problems = []
@@ -676,7 +680,7 @@ class App(ctk.CTk):
             vid = l["video_id"]
             r = by_id.get(vid)
             if r is None:
-                r = {"files": [], "use": True}
+                r = {"files": [], "use": vid not in other}
                 self.records.append(r)
             avg, peak = stats.get(vid, (None, None))
             r.update(video_id=vid, title=l["title"], duration_h=l["duration_h"],
@@ -694,6 +698,8 @@ class App(ctk.CTk):
                 problems.append(f"#{vid}")
             if r["avg"] is None:
                 note = "API ยังไม่มีตัวเลข (ลองใหม่ภายหลัง)"
+            if vid in other:
+                note = "ไม่ใช่ Once Human? ไม่ได้แคปภาพ — คลิก ✓ ถ้าจะใช้"
             r["note"] = note
         if form_link and not self.drive_info.get("form_url"):
             self.drive_info["form_url"] = form_link
@@ -702,8 +708,10 @@ class App(ctk.CTk):
         self.calculate()
         self._auto_busy = False
         self.auto_btn.configure(state="normal", text="ดึงไลฟ์อัตโนมัติ")
-        missing = sum(1 for v in names if not (folder / names[v]).exists())
+        missing = sum(1 for v in names if v not in other and not (folder / names[v]).exists())
         msg = f"ดึงไลฟ์แล้ว {len(lives)} ไลฟ์"
+        if other:
+            msg += f" • ไม่ติ๊กให้ {len(other)} ไลฟ์ที่ไม่ใช่ Once Human"
         if missing:
             msg += f" • ยังไม่มีภาพ {missing} ไลฟ์ (แคปเองด้วยปุ่มลัดได้)"
         if problems:

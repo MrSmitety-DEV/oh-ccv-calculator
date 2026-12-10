@@ -364,3 +364,21 @@ def best_combos(lives, region="SEA", rules=None, method="weighted", top=5,
     strict.sort(key=key)
     capped.sort(key=key)
     return strict[:top], capped[:top]
+
+
+# ---------------------------------------------------------------- game filter
+DEFAULT_GAME_KEYWORDS = "Once Human, วันฮิวแมน"
+
+
+def _norm(t):
+    return re.sub(r"[\s#_\-.]+", "", (t or "").lower())
+
+
+def game_match(text, keywords=DEFAULT_GAME_KEYWORDS):
+    """True if the title / description / tags / caption mention the game,
+    False if they don't, None when there is no text to judge (or no keywords)."""
+    keys = [_norm(k) for k in (keywords or "").split(",") if _norm(k)]
+    t = _norm(text)
+    if not keys or not t:
+        return None
+    return any(k in t for k in keys)

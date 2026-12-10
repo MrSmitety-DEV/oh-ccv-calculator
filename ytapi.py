@@ -111,12 +111,22 @@ class YouTube:
                 if s >= b:
                     continue
                 out.append({"video_id": it["id"], "title": sn.get("title", ""),
+                            "text": sn.get("title", "") + " " + sn.get("description", ""),
                             "start": s, "end": e, "duration_h": (e - s).total_seconds() / 3600})
             token = res.get("nextPageToken")
             # results come newest first; stop once we are past the period
             if not token or older:
                 break
         out.sort(key=lambda x: x["start"])
+        try:  # tags live on the video, not the broadcast
+            ids = [l["video_id"] for l in out]
+            for i in range(0, len(ids), 50):
+                res = yt.videos().list(part="snippet", id=",".join(ids[i:i + 50])).execute()
+                tags = {v["id"]: v.get("snippet", {}).get("tags") or [] for v in res.get("items", [])}
+                for l in out[i:i + 50]:
+                    l["text"] += " " + " ".join(tags.get(l["video_id"], []))
+        except Exception:
+            pass
         return out
 
     def concurrent(self, video_ids, start_date):

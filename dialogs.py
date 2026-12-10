@@ -8,6 +8,7 @@ from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
+import ccv_core as core
 import snip
 import updater
 from theme import BG, CARD, CARD2, F, LINE, M, MUTED, PINK, PINK_D, TEAL, TEAL_D, TEXT
@@ -320,6 +321,21 @@ class SettingsDialog(_Dialog):
         ctk.CTkSwitch(B, text="เปิดโปรแกรมพร้อม Windows (ย่อไว้ที่ทาสก์บาร์)", variable=self.startup, font=F(12),
                       progress_color=TEAL_D, command=self._save_startup).pack(anchor="w", padx=20, pady=(8, 0))
 
+        self.section("กรองเฉพาะเกม")
+        self.gf = tk.BooleanVar(value=st.get("game_filter", True))
+        self.gk = tk.StringVar(value=st.get("game_keywords", core.DEFAULT_GAME_KEYWORDS))
+        ctk.CTkSwitch(B, text="ไลฟ์ที่ชื่อ / คำอธิบาย / แท็ก ไม่มีชื่อเกม จะไม่ถูกติ๊กและไม่แคปภาพ",
+                      variable=self.gf, font=F(12), progress_color=TEAL_D,
+                      command=self._save_game).pack(anchor="w", padx=20)
+        gr = ctk.CTkFrame(B, fg_color="transparent")
+        gr.pack(fill="x", padx=20, pady=(6, 0))
+        ctk.CTkLabel(gr, text="คำที่ใช้เช็ค", font=F(12), text_color=TEXT).pack(side="left")
+        ctk.CTkEntry(gr, textvariable=self.gk, fg_color=CARD2, border_color=LINE, border_width=1,
+                     corner_radius=3, font=F(12), height=32).pack(side="left", fill="x", expand=True, padx=8)
+        self.gk.trace_add("write", lambda *_: self._save_game())
+        ctk.CTkLabel(B, text="คั่นด้วยจุลภาค ไม่สนตัวพิมพ์เล็กใหญ่และช่องว่าง (Once Human = oncehuman = #OnceHuman)",
+                     font=F(11), text_color=MUTED, anchor="w").pack(fill="x", padx=20, pady=(4, 0))
+
         self.section("ลิงก์ฟอร์มจาก Discord (ไม่บังคับ)")
         g = ctk.CTkFrame(B, fg_color="transparent")
         g.pack(fill="x", padx=20)
@@ -428,6 +444,11 @@ class SettingsDialog(_Dialog):
         self.unbind("<KeyPress>")
         self.app.set_hotkey(combo)
         self.hk_lbl.configure(text=snip.pretty(combo), text_color=TEXT)
+
+    def _save_game(self):
+        self.app.settings.update(game_filter=self.gf.get(),
+                                 game_keywords=self.gk.get().strip() or core.DEFAULT_GAME_KEYWORDS)
+        self.app.remember()
 
     def _save_toggles(self):
         self.app.settings.update(check_updates=self.chk_upd.get(), drive_share=self.share.get(),
