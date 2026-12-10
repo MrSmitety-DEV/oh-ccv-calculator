@@ -9,3 +9,5 @@ pynput
 tkcalendar
 google-api-python-client
 google-auth-oauthlib
+playwright
+tzdata

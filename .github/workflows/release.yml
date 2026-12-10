@@ -37,6 +37,8 @@ jobs:
           --hidden-import pynput.keyboard._win32
           --hidden-import pynput.mouse._win32
           --collect-data googleapiclient
+          --collect-all playwright
+          --collect-data tzdata
           ccv_app.pyw
 
       - name: Zip

@@ -70,7 +70,7 @@ class _Dialog(ctk.CTkToplevel):
             pass
 
     def section(self, text):
-        ctk.CTkLabel(self, text=text, font=F(12, "bold"), text_color=TEAL,
+        ctk.CTkLabel(getattr(self, "body", self), text=text, font=F(12, "bold"), text_color=TEAL,
                      anchor="w").pack(fill="x", padx=20, pady=(16, 6))
 
 
@@ -156,13 +156,16 @@ class RoundDialog(_Dialog):
 # ---------------------------------------------------------------- settings
 class SettingsDialog(_Dialog):
     def __init__(self, app):
-        super().__init__(app, "ตั้งค่า", "560x720")
+        super().__init__(app, "ตั้งค่า", "600x760")
         self.app = app
         st = app.settings
+        _btn(self, "ปิด", self.destroy, "teal", width=100).pack(side="bottom", anchor="e", padx=20, pady=14)
+        self.body = ctk.CTkScrollableFrame(self, fg_color="transparent", scrollbar_button_color=LINE)
+        self.body.pack(fill="both", expand=True)
 
         # hotkey
         self.section("ปุ่มลัดแคปภาพ")
-        hk = ctk.CTkFrame(self, fg_color="transparent")
+        hk = ctk.CTkFrame(self.body, fg_color="transparent")
         hk.pack(fill="x", padx=20)
         self.hk_lbl = ctk.CTkLabel(hk, text=snip.pretty(st.get("hotkey", app.DEFAULT_HOTKEY)),
                                    font=M(16), text_color=TEXT, fg_color=CARD2, corner_radius=3,
@@ -170,58 +173,180 @@ class SettingsDialog(_Dialog):
         self.hk_lbl.pack(side="left")
         self.hk_btn = _btn(hk, "ตั้งปุ่มใหม่", self._record, width=110)
         self.hk_btn.pack(side="left", padx=8)
-        ctk.CTkLabel(self, text="ใช้ได้ตอนที่โปรแกรมอื่นเปิดอยู่ด้านหน้า ต้องมี Ctrl / Alt / Shift หรือใช้ปุ่ม F1–F12",
+        ctk.CTkLabel(self.body, text="ใช้ได้ตอนที่โปรแกรมอื่นเปิดอยู่ด้านหน้า ต้องมี Ctrl / Alt / Shift หรือใช้ปุ่ม F1–F12",
                      font=F(11), text_color=MUTED, anchor="w").pack(fill="x", padx=20, pady=(4, 0))
 
         # updates
         self.section("อัปเดตโปรแกรม")
-        up = ctk.CTkFrame(self, fg_color="transparent")
+        up = ctk.CTkFrame(self.body, fg_color="transparent")
         up.pack(fill="x", padx=20)
         self.chk_upd = tk.BooleanVar(value=st.get("check_updates", True))
         ctk.CTkSwitch(up, text="เช็คอัปเดตตอนเปิดโปรแกรม", variable=self.chk_upd, font=F(12),
                       progress_color=TEAL_D, command=self._save_toggles).pack(side="left")
         _btn(up, "เช็คตอนนี้", lambda: app.check_updates(manual=True), width=100).pack(side="right")
-        ctk.CTkLabel(self, text=f"เวอร์ชันที่ใช้อยู่ {updater.APP_VERSION}", font=F(11),
+        ctk.CTkLabel(self.body, text=f"เวอร์ชันที่ใช้อยู่ {updater.APP_VERSION}", font=F(11),
                      text_color=MUTED, anchor="w").pack(fill="x", padx=20, pady=(4, 0))
 
         # google drive
         self.section("Google Drive")
-        cf = ctk.CTkFrame(self, fg_color="transparent")
+        cf = ctk.CTkFrame(self.body, fg_color="transparent")
         cf.pack(fill="x", padx=20)
         self.client_lbl = ctk.CTkLabel(cf, text="", font=F(12), text_color=MUTED, anchor="w")
         self.client_lbl.pack(side="left", fill="x", expand=True)
         _btn(cf, "เลือกไฟล์ client_secret…", self._pick_client, width=180).pack(side="right")
-        lg = ctk.CTkFrame(self, fg_color="transparent")
+        lg = ctk.CTkFrame(self.body, fg_color="transparent")
         lg.pack(fill="x", padx=20, pady=(8, 0))
         self.login_lbl = ctk.CTkLabel(lg, text="", font=F(12), text_color=TEXT, anchor="w")
         self.login_lbl.pack(side="left", fill="x", expand=True)
         self.login_btn = _btn(lg, "ล็อกอิน Google", self._login, "pink", width=140)
         self.login_btn.pack(side="right")
-        ctk.CTkLabel(self, text="โฟลเดอร์ปลายทางใน Drive (วางลิงก์โฟลเดอร์)", font=F(12), text_color=MUTED,
+        ctk.CTkLabel(self.body, text="โฟลเดอร์ปลายทางใน Drive (วางลิงก์โฟลเดอร์)", font=F(12), text_color=MUTED,
                      anchor="w").pack(fill="x", padx=20, pady=(10, 2))
-        pf = ctk.CTkFrame(self, fg_color="transparent")
+        pf = ctk.CTkFrame(self.body, fg_color="transparent")
         pf.pack(fill="x", padx=20)
         self.parent_link = tk.StringVar(value=st.get("drive_parent", ""))
         ctk.CTkEntry(pf, textvariable=self.parent_link, height=34, corner_radius=3, fg_color=CARD2,
                      border_color=LINE, font=F(11),
                      placeholder_text="https://drive.google.com/drive/folders/…").pack(side="left", fill="x", expand=True)
         _btn(pf, "บันทึก/ตรวจ", self._save_parent, width=100, height=34).pack(side="left", padx=(6, 0))
-        self.parent_lbl = ctk.CTkLabel(self, text="ว่างไว้ = สร้างไว้ที่ My Drive", font=F(11),
+        self.parent_lbl = ctk.CTkLabel(self.body, text="ว่างไว้ = สร้างไว้ที่ My Drive", font=F(11),
                                        text_color=MUTED, anchor="w")
         self.parent_lbl.pack(fill="x", padx=20)
         self.share = tk.BooleanVar(value=st.get("drive_share", True))
-        ctk.CTkSwitch(self, text="แชร์โฟลเดอร์ให้ทุกคนที่มีลิงก์ดูได้", variable=self.share, font=F(12),
+        ctk.CTkSwitch(self.body, text="แชร์โฟลเดอร์ให้ทุกคนที่มีลิงก์ดูได้", variable=self.share, font=F(12),
                       progress_color=TEAL_D, command=self._save_toggles).pack(anchor="w", padx=20, pady=(12, 0))
         self.auto_up = tk.BooleanVar(value=st.get("drive_auto", False))
-        ctk.CTkSwitch(self, text="อัปขึ้น Drive อัตโนมัติหลังแคปภาพ", variable=self.auto_up, font=F(12),
+        ctk.CTkSwitch(self.body, text="อัปขึ้น Drive อัตโนมัติหลังแคปภาพ", variable=self.auto_up, font=F(12),
                       progress_color=TEAL_D, command=self._save_toggles).pack(anchor="w", padx=20, pady=(8, 0))
-        link = ctk.CTkLabel(self, text="วิธีสร้างไฟล์ client_secret.json (ทำครั้งเดียว)", font=F(11, "bold"),
+        link = ctk.CTkLabel(self.body, text="วิธีสร้างไฟล์ client_secret.json (ทำครั้งเดียว)", font=F(11, "bold"),
                             text_color=TEAL, cursor="hand2", anchor="w")
         link.pack(fill="x", padx=20, pady=(10, 0))
         link.bind("<Button-1>", lambda e: webbrowser.open(GUIDE_URL))
 
-        _btn(self, "ปิด", self.destroy, "teal", width=100).pack(side="bottom", anchor="e", padx=20, pady=20)
+        self._build_autopilot(st)
         self._refresh_drive()
+
+    # ------------------------------------------------------------ autopilot
+    def _build_autopilot(self, st):
+        B = self.body
+        self.section("YouTube (ดึงไลฟ์อัตโนมัติ)")
+        r1 = ctk.CTkFrame(B, fg_color="transparent")
+        r1.pack(fill="x", padx=20)
+        self.yt_lbl = ctk.CTkLabel(r1, text="", font=F(12), text_color=TEXT, anchor="w")
+        self.yt_lbl.pack(side="left", fill="x", expand=True)
+        self.yt_btn = _btn(r1, "ล็อกอิน YouTube API", self._yt_login, "pink", width=160)
+        self.yt_btn.pack(side="right")
+        r2 = ctk.CTkFrame(B, fg_color="transparent")
+        r2.pack(fill="x", padx=20, pady=(8, 0))
+        ctk.CTkLabel(r2, text="เบราว์เซอร์สำหรับแคป YouTube Studio", font=F(12), text_color=TEXT,
+                     anchor="w").pack(side="left", fill="x", expand=True)
+        _btn(r2, "เปิดเพื่อล็อกอิน", self.app.studio_login, width=160).pack(side="right")
+        ctk.CTkLabel(B, text="API ใช้ไฟล์ client_secret เดียวกับ Drive (ต้องเปิด YouTube Data API v3 และ YouTube Analytics API)\n"
+                             "เบราว์เซอร์แคปภาพ: ล็อกอิน YouTube ในหน้าต่างที่เปิดขึ้นมาครั้งเดียว แล้วปิดหน้าต่าง",
+                     font=F(11), text_color=MUTED, anchor="w", justify="left").pack(fill="x", padx=20, pady=(4, 0))
+
+        self.section("Autopilot")
+        self.auto_run = tk.BooleanVar(value=st.get("autopilot", False))
+        ctk.CTkSwitch(B, text="ทำงานเองเมื่อจบรอบ (วันที่ 11 ตามเวลา PT)",
+                      variable=self.auto_run, font=F(12), progress_color=TEAL_D,
+                      command=self._save_auto).pack(anchor="w", padx=20)
+        ctk.CTkLabel(B, text="สร้างโฟลเดอร์รอบ → ดึงไลฟ์ → แคปภาพ → คำนวณ → อัปขึ้น Drive → แจ้งเตือนให้กรอกฟอร์ม\n"
+                             "(โปรแกรมต้องเปิดอยู่ ถ้าเปิดทีหลัง จะทำงานตอนเปิด)",
+                     font=F(11), text_color=MUTED, anchor="w", justify="left").pack(fill="x", padx=48)
+        self.startup = tk.BooleanVar(value=self.app.startup_enabled())
+        ctk.CTkSwitch(B, text="เปิดโปรแกรมพร้อม Windows (ย่อไว้ที่ทาสก์บาร์)", variable=self.startup, font=F(12),
+                      progress_color=TEAL_D, command=self._save_startup).pack(anchor="w", padx=20, pady=(8, 0))
+
+        self.section("ลิงก์ฟอร์มจาก Discord (ไม่บังคับ)")
+        g = ctk.CTkFrame(B, fg_color="transparent")
+        g.pack(fill="x", padx=20)
+        g.grid_columnconfigure(1, weight=1)
+        self.dc_token = tk.StringVar(value=st.get("discord_bot_token", ""))
+        self.dc_chan = tk.StringVar(value=st.get("discord_channel", ""))
+        for i, (lab, var, show) in enumerate((("Bot token", self.dc_token, "•"), ("Channel ID", self.dc_chan, ""))):
+            ctk.CTkLabel(g, text=lab, font=F(12), text_color=MUTED, width=90, anchor="w").grid(row=i, column=0, sticky="w", pady=3)
+            ctk.CTkEntry(g, textvariable=var, show=show, height=32, corner_radius=3, fg_color=CARD2,
+                         border_color=LINE, font=F(11)).grid(row=i, column=1, sticky="ew", pady=3)
+        r3 = ctk.CTkFrame(B, fg_color="transparent")
+        r3.pack(fill="x", padx=20, pady=(4, 0))
+        self.dc_lbl = ctk.CTkLabel(r3, text="", font=F(11), text_color=MUTED, anchor="w")
+        self.dc_lbl.pack(side="left", fill="x", expand=True)
+        _btn(r3, "บันทึก/ทดสอบ", self._dc_test, width=120, height=32).pack(side="right")
+        link = ctk.CTkLabel(B, text="วิธีตั้งค่า: กด Follow ห้อง announcements ไปที่เซิร์ฟเวอร์ของคุณ แล้วเพิ่มบอทของคุณเอง",
+                            font=F(11, "bold"), text_color=TEAL, cursor="hand2", anchor="w")
+        link.pack(fill="x", padx=20, pady=(6, 10))
+        link.bind("<Button-1>", lambda e: webbrowser.open(f"https://github.com/{updater.REPO}#discord"))
+        self._refresh_yt()
+
+    def _refresh_yt(self):
+        y = self.app.youtube()
+        try:
+            ok = bool(y and y.logged_in())
+        except Exception:
+            ok = False
+        if ok:
+            self.yt_lbl.configure(text="YouTube API: ล็อกอินแล้ว", text_color=TEAL)
+            self.yt_btn.configure(text="ออกจากระบบ", command=self._yt_logout)
+        else:
+            self.yt_lbl.configure(text="YouTube API: ยังไม่ได้ล็อกอิน", text_color=TEXT)
+            self.yt_btn.configure(text="ล็อกอิน YouTube API", command=self._yt_login)
+
+    def _yt_login(self):
+        y = self.app.youtube()
+        if not y:
+            messagebox.showinfo("YouTube", "เลือกไฟล์ client_secret.json ในหัวข้อ Google Drive ก่อนครับ", parent=self)
+            return
+        self.yt_lbl.configure(text="รอล็อกอินในเบราว์เซอร์…")
+
+        def work():
+            try:
+                y._services()
+                self.after(0, self._refresh_yt)
+            except Exception as e:
+                msg = str(e)
+                self.after(0, lambda: (self._refresh_yt(), messagebox.showerror("YouTube", msg, parent=self)))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _yt_logout(self):
+        y = self.app.youtube()
+        if y:
+            y.logout()
+        self._refresh_yt()
+
+    def _save_auto(self):
+        self.app.settings["autopilot"] = self.auto_run.get()
+        if self.auto_run.get():
+            self.app.mark_current_period_done()
+        self.app.remember()
+        if self.auto_run.get() and not self.app.settings.get("rounds_parent"):
+            messagebox.showinfo("Autopilot", "บอกตำแหน่งที่จะสร้างโฟลเดอร์รอบด้วยครับ\n"
+                                             "(กด รอบใหม่… สร้างรอบสักครั้ง โปรแกรมจะจำตำแหน่งไว้)", parent=self)
+
+    def _save_startup(self):
+        ok = self.app.set_startup(self.startup.get())
+        if not ok:
+            self.startup.set(False)
+            messagebox.showwarning("Startup", "ตั้งให้เปิดพร้อม Windows ไม่ได้", parent=self)
+
+    def _dc_test(self):
+        import discord_link
+        tok, ch = self.dc_token.get().strip(), self.dc_chan.get().strip()
+        self.app.settings.update(discord_bot_token=tok, discord_channel=ch)
+        self.app.remember()
+        if not tok or not ch:
+            self.dc_lbl.configure(text="บันทึกแล้ว (ว่างไว้ = ไม่ใช้)", text_color=MUTED)
+            return
+        self.dc_lbl.configure(text="กำลังอ่านห้อง…", text_color=MUTED)
+
+        def work():
+            try:
+                link, ts = discord_link.fetch_from_channel(tok, ch)
+                txt = f"เจอลิงก์ล่าสุด: {link}" if link else "อ่านห้องได้ แต่ยังไม่เจอลิงก์ YouTube Stream Form"
+                self.after(0, lambda: self.dc_lbl.configure(text=txt, text_color=TEAL if link else MUTED))
+            except Exception as e:
+                msg = str(e)
+                self.after(0, lambda: self.dc_lbl.configure(text=msg[:90], text_color=PINK))
+        threading.Thread(target=work, daemon=True).start()
 
     # hotkey recording
     def _record(self):
@@ -384,9 +509,11 @@ class FormDialog(_Dialog):
 
         self.section("ลิงก์ Google Form ของรอบนี้ (ส่งไปแล้ว = ใส่ลิงก์ Edit your response)")
         self.url = tk.StringVar(value=app.drive_info.get("form_url", ""))
-        ctk.CTkEntry(self, textvariable=self.url, height=36, corner_radius=3, fg_color=CARD2,
-                     border_color=LINE, font=F(12),
-                     placeholder_text="https://docs.google.com/forms/d/e/…/viewform").pack(fill="x", padx=20)
+        ur = ctk.CTkFrame(self, fg_color="transparent")
+        ur.pack(fill="x", padx=20)
+        ctk.CTkEntry(ur, textvariable=self.url, height=36, corner_radius=3, fg_color=CARD2,
+                     border_color=LINE, font=F(12)).pack(side="left", fill="x", expand=True)
+        _btn(ur, "ดึงจาก Discord", self._from_discord, width=120).pack(side="left", padx=(6, 0))
 
         self.section("Preset (จำไว้ใช้ทุกรอบ)")
         g = ctk.CTkFrame(self, fg_color="transparent")
@@ -474,6 +601,29 @@ class FormDialog(_Dialog):
                                  text_color=PINK if bad else TEAL)
         self.after(0, ui)
 
+    def _from_discord(self):
+        import discord_link
+        tok, ch = self.app.settings.get("discord_bot_token"), self.app.settings.get("discord_channel")
+        if tok and ch:
+            def work():
+                try:
+                    link, _ = discord_link.fetch_from_channel(tok, ch)
+                    self.after(0, lambda: self.url.set(link) if link else messagebox.showinfo(
+                        "Discord", "ยังไม่เจอลิงก์ YouTube Stream Form ในห้องนี้", parent=self))
+                except Exception as e:
+                    msg = str(e)
+                    self.after(0, lambda: messagebox.showerror("Discord", msg, parent=self))
+            threading.Thread(target=work, daemon=True).start()
+            return
+        d = ctk.CTkInputDialog(title="วางประกาศจาก Discord",
+                               text="ก๊อปข้อความประกาศทั้งโพสต์จาก Discord มาวางที่นี่\n"
+                                    "โปรแกรมจะหยิบลิงก์ YouTube Stream Form ให้เอง")
+        link = discord_link.find_youtube_form(d.get_input() or "")
+        if link:
+            self.url.set(link)
+        else:
+            messagebox.showwarning("Discord", "ไม่เจอลิงก์ YouTube Stream Form ในข้อความที่วาง", parent=self)
+
     def _drive(self):
         def done():
             if self.winfo_exists():
@@ -505,6 +655,12 @@ class FormDialog(_Dialog):
 
     def _open(self):
         url = self.url.get().strip()
+        if not url.startswith("https://"):
+            import discord_link
+            found = discord_link.find_youtube_form(url)  # whole announcement pasted into the box
+            if found:
+                url = found
+                self.url.set(url)
         if not url.startswith("https://docs.google.com/forms/") and not url.startswith("https://forms.gle/"):
             messagebox.showwarning("Google Form", "ใส่ลิงก์ Google Form ก่อนครับ", parent=self)
             return

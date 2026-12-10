@@ -103,6 +103,8 @@ class App(ctk.CTk):
         self._drive = None
         self._busy_drive = False
         self._drive_full = None
+        self._yt = None
+        self._auto_busy = False
         self.form_answers = None
         self._bridge = None
         if core.load_rules(self.settings.get("rules_file")) is None:
@@ -125,6 +127,7 @@ class App(ctk.CTk):
             self.status.set(self.hotkey.error)
         if self.settings.get("check_updates", True):
             self.after(1500, self.check_updates)
+        self.after(8000, self._auto_tick)
 
     def report_callback_exception(self, exc_type, exc, tb):
         """Errors inside button handlers: log + show instead of failing silently."""
@@ -332,6 +335,10 @@ class App(ctk.CTk):
                                      fg_color=PINK, hover_color=PINK_D, font=F(12, "bold"),
                                      command=lambda: self.capture(from_button=True))
         self.cap_btn.pack(side="right")
+        self.auto_btn = ctk.CTkButton(top, text="ดึงไลฟ์อัตโนมัติ", width=130, height=32, corner_radius=3,
+                                      fg_color=CARD2, hover_color=LINE, border_width=1, border_color=TEAL_D,
+                                      text_color=TEAL, font=F(12, "bold"), command=self.run_autopilot)
+        self.auto_btn.pack(side="right", padx=(0, 8))
 
         holder = ctk.CTkFrame(tc, fg_color=CARD, corner_radius=0)
         holder.pack(fill="both", expand=True, padx=10)
@@ -495,6 +502,262 @@ class App(ctk.CTk):
         if self.settings.get("drive_auto") and self.client_file():
             self.drive_upload(quiet=True)
 
+    # ------------------------------------------------------------ autopilot
+    def youtube(self):
+        cf = self.client_file()
+        if not cf:
+            return None
+        if self._yt is None:
+            import ytapi
+            self._yt = ytapi.YouTube(cf, SETTINGS.parent / "yt_token.json")
+        return self._yt
+
+    def studio(self):
+        import studio_capture
+        return studio_capture.StudioBrowser(SETTINGS.parent / "browser")
+
+    def studio_login(self):
+        def work():
+            try:
+                self.studio().login(lambda m: self.after(0, self.status.set, m))
+                self.after(0, self.status.set, "ปิดเบราว์เซอร์แล้ว • ถ้าล็อกอิน YouTube เรียบร้อย กด ดึงไลฟ์อัตโนมัติ ได้เลย")
+            except Exception as e:
+                msg = str(e)
+                self.after(0, lambda: messagebox.showerror(APP_TITLE, f"เปิดเบราว์เซอร์ไม่ได้\n{msg}"))
+        threading.Thread(target=work, daemon=True).start()
+
+    @staticmethod
+    def parse_round(name, today=None):
+        """'11 Nov 2026 - 10 Dec 2026' or '11 Nov - 10 Dec' -> (start, end) dates."""
+        import datetime as _dt
+        import re as _re
+        m = _re.search(r"(\d{1,2})\s*([A-Za-z]{3})[a-z]*\.?\s*(\d{4})?\s*[-–]\s*(\d{1,2})\s*([A-Za-z]{3})[a-z]*\.?\s*(\d{4})?",
+                       name or "")
+        if not m:
+            return None
+        mons = [x.lower() for x in dialogs.MONTHS]
+        try:
+            d1, m1, y1, d2, m2, y2 = (int(m.group(1)), mons.index(m.group(2).lower()) + 1, m.group(3),
+                                      int(m.group(4)), mons.index(m.group(5).lower()) + 1, m.group(6))
+        except ValueError:
+            return None
+        t = today or _dt.date.today()
+        if not y2:  # no year written: pick the year that puts the end date closest to today
+            cands = []
+            for yy in (t.year - 1, t.year, t.year + 1):
+                try:
+                    cands.append((abs((_dt.date(yy, m2, d2) - t).days), yy))
+                except ValueError:
+                    pass
+            y2 = min(cands)[1] if cands else t.year
+        y2 = int(y2)
+        y1 = int(y1) if y1 else (y2 if m1 <= m2 else y2 - 1)
+        try:
+            return _dt.date(y1, m1, d1), _dt.date(y2, m2, d2)
+        except ValueError:
+            return None
+
+    @staticmethod
+    def last_completed_period():
+        import datetime as _dt
+        try:
+            from zoneinfo import ZoneInfo
+            today = _dt.datetime.now(ZoneInfo("America/Los_Angeles")).date()
+        except Exception:
+            today = _dt.date.today()
+        cur_start, _ = dialogs.current_period(today)
+        return dialogs.current_period(cur_start - _dt.timedelta(days=1))
+
+    def run_autopilot(self, auto=False, on_done=None):
+        """API → screenshots → calculate (→ Drive + form link when auto)."""
+        if self._auto_busy:
+            return
+        folder = Path(self.folder.get()) if self.folder.get() else None
+        if not folder or not folder.is_dir():
+            if not auto:
+                messagebox.showinfo(APP_TITLE, "สร้างหรือเลือกโฟลเดอร์ของรอบก่อนครับ")
+            return
+        period = self.parse_round(folder.name) or self.last_completed_period()
+        y = self.youtube()
+        if y is None:
+            if not auto:
+                messagebox.showinfo(APP_TITLE, "ต้องตั้งค่า client_secret.json และล็อกอิน YouTube API ก่อน\n(หน้าตั้งค่า → YouTube)")
+                dialogs.SettingsDialog(self)
+            return
+        self._auto_busy = True
+        self.auto_btn.configure(state="disabled", text="กำลังทำงาน…")
+        s, e = period
+        say = lambda m: self.after(0, self.status.set, m)
+
+        def work():
+            import studio_capture
+            try:
+                say(f"ดึงรายชื่อไลฟ์ {dialogs.round_name(s, e)} จาก YouTube…")
+                lives = y.completed_lives(s, e)
+                if not lives:
+                    raise RuntimeError("ไม่พบไลฟ์ที่จบแล้วในช่วงนี้")
+                stats = y.concurrent([l["video_id"] for l in lives], s)
+                names = {l["video_id"]: f"live_{l['video_id']}.png" for l in lives}
+                todo = [v for v in names if not (folder / names[v]).exists()]
+                shots = {}
+                if todo:
+                    say(f"เปิด YouTube Studio เพื่อแคปภาพ {len(todo)} ไลฟ์…")
+                    try:
+                        shots = self.studio().capture(
+                            todo, folder, names=names,
+                            on_progress=lambda i, n, v: say(f"แคปภาพไลฟ์ {i}/{n}: {v}"))
+                    except studio_capture.NeedLogin:
+                        say("เบราว์เซอร์ยังไม่ได้ล็อกอิน YouTube • ตั้งค่า → YouTube → เปิดเพื่อล็อกอิน")
+                ocr = {}
+                for v, name in names.items():
+                    if (folder / name).exists():
+                        try:
+                            ocr[v] = core.parse_screenshot(folder / name)
+                        except Exception:
+                            pass
+                form_link = None
+                tok, ch = self.settings.get("discord_bot_token"), self.settings.get("discord_channel")
+                if tok and ch:
+                    try:
+                        import discord_link
+                        form_link, _ = discord_link.fetch_from_channel(tok, ch)
+                    except Exception:
+                        pass
+                self.after(0, lambda: self._autopilot_apply(lives, stats, names, shots, ocr, form_link, auto, on_done))
+            except Exception as ex:
+                msg = str(ex)
+                self.after(0, lambda: self._autopilot_fail(msg, auto))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _autopilot_apply(self, lives, stats, names, shots, ocr, form_link, auto, on_done):
+        folder = Path(self.folder.get())
+        by_id = {r.get("video_id"): r for r in self.records if r.get("video_id")}
+        problems = []
+        for l in lives:
+            vid = l["video_id"]
+            r = by_id.get(vid)
+            if r is None:
+                r = {"files": [], "use": True}
+                self.records.append(r)
+            avg, peak = stats.get(vid, (None, None))
+            r.update(video_id=vid, title=l["title"], duration_h=l["duration_h"],
+                     avg=None if avg is None else int(round(avg)),
+                     peak=None if peak is None else int(round(peak)), source="api")
+            name = names[vid]
+            if (folder / name).exists() and name not in r["files"]:
+                r["files"].append(name)
+            note = "API + ภาพ" if (folder / name).exists() else "API (ยังไม่มีภาพ)"
+            o = ocr.get(vid)
+            if isinstance(shots.get(vid), str):
+                note = shots[vid]
+            elif o and o.get("avg") is not None and r["avg"] is not None and o["avg"] != r["avg"]:
+                note = f"ภาพ Avg {o['avg']} ≠ API {r['avg']}"
+                problems.append(f"#{vid}")
+            if r["avg"] is None:
+                note = "API ยังไม่มีตัวเลข (ลองใหม่ภายหลัง)"
+            r["note"] = note
+        if form_link and not self.drive_info.get("form_url"):
+            self.drive_info["form_url"] = form_link
+        self.save_cache()
+        self.refresh()
+        self.calculate()
+        self._auto_busy = False
+        self.auto_btn.configure(state="normal", text="ดึงไลฟ์อัตโนมัติ")
+        missing = sum(1 for v in names if not (folder / names[v]).exists())
+        msg = f"ดึงไลฟ์แล้ว {len(lives)} ไลฟ์"
+        if missing:
+            msg += f" • ยังไม่มีภาพ {missing} ไลฟ์ (แคปเองด้วยปุ่มลัดได้)"
+        if problems:
+            msg += " • ตัวเลขในภาพไม่ตรงกับ API บางไลฟ์ ตรวจในช่องสถานะ"
+        self.status.set(msg)
+
+        def finish():
+            if on_done:
+                on_done()
+            if auto:
+                self.deiconify()
+                self.lift()
+                messagebox.showinfo(APP_TITLE, f"Autopilot: {Path(self.folder.get()).name} พร้อมแล้ว\n\n{msg}\n\n"
+                                               "ตรวจผลลัพธ์ แล้วกด 06 กรอกฟอร์ม")
+        d = self.drive() if auto else None
+        if d is not None and d.logged_in():
+            self.drive_upload(quiet=True, after=finish)
+        else:
+            finish()
+
+    def _autopilot_fail(self, msg, auto):
+        self._auto_busy = False
+        self.auto_btn.configure(state="normal", text="ดึงไลฟ์อัตโนมัติ")
+        self.status.set(f"ดึงไลฟ์อัตโนมัติไม่สำเร็จ: {msg}")
+        if not auto:
+            messagebox.showerror(APP_TITLE, f"ดึงไลฟ์อัตโนมัติไม่สำเร็จ\n{msg}")
+
+    def _auto_tick(self):
+        """Every 30 min: when a round has just ended, do it on its own."""
+        try:
+            if self.settings.get("autopilot") and self.settings.get("rounds_parent") and not self._auto_busy:
+                s, e = self.last_completed_period()
+                name = dialogs.round_name(s, e)
+                done = self.settings.setdefault("autopilot_done", [])
+                if name not in done:
+                    folder = Path(self.settings["rounds_parent"]) / name
+                    folder.mkdir(parents=True, exist_ok=True)
+                    self.open_folder(folder)
+
+                    def mark():
+                        done.append(name)
+                        self.remember()
+                    self.run_autopilot(auto=True, on_done=mark)
+        finally:
+            self.after(30 * 60 * 1000, self._auto_tick)
+
+    def mark_current_period_done(self):
+        """When autopilot is switched on, don't redo the round that already ended."""
+        s, e = self.last_completed_period()
+        done = self.settings.setdefault("autopilot_done", [])
+        name = dialogs.round_name(s, e)
+        if name not in done:
+            done.append(name)
+
+    # startup with Windows
+    RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+    RUN_NAME = "OH CCV Calculator"
+
+    def _startup_cmd(self):
+        if getattr(sys, "frozen", False):
+            return f'"{sys.executable}" --minimized'
+        pyw = Path(sys.executable).with_name("pythonw.exe")
+        exe = pyw if pyw.exists() else Path(sys.executable)
+        return f'"{exe}" "{Path(__file__).resolve()}" --minimized'
+
+    def startup_enabled(self):
+        if sys.platform != "win32":
+            return False
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.RUN_KEY) as k:
+                winreg.QueryValueEx(k, self.RUN_NAME)
+            return True
+        except OSError:
+            return False
+
+    def set_startup(self, on):
+        if sys.platform != "win32":
+            return False
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+                if on:
+                    winreg.SetValueEx(k, self.RUN_NAME, 0, winreg.REG_SZ, self._startup_cmd())
+                else:
+                    try:
+                        winreg.DeleteValue(k, self.RUN_NAME)
+                    except OSError:
+                        pass
+            return True
+        except OSError:
+            return False
+
     # ------------------------------------------------------------ updates
     def check_updates(self, manual=False):
         def work():
@@ -583,6 +846,11 @@ class App(ctk.CTk):
         if not chosen:
             return
         files = [folder / f for l in chosen for f in l.get("files", []) if (folder / f).exists()]
+        no_img = [f"#{l['no']}" for l in chosen if not any((folder / f).exists() for f in l.get("files", []))]
+        if no_img and not quiet:
+            if not messagebox.askyesno(APP_TITLE, f"ไลฟ์ {', '.join(no_img)} ในชุดนี้ยังไม่มีภาพแคป\n"
+                                                  "ฟอร์มต้องใช้ภาพเป็นหลักฐาน แนะนำให้แคปเพิ่มก่อน\n\nอัปเท่าที่มีไปก่อนไหม?"):
+                return
         if not files:
             if not quiet:
                 messagebox.showwarning(APP_TITLE, "ไม่พบไฟล์ภาพของชุดไลฟ์ที่เลือก")
@@ -1080,4 +1348,7 @@ class App(ctk.CTk):
 
 
 if __name__ == "__main__":
-    App().mainloop()
+    app = App()
+    if "--minimized" in sys.argv:
+        app.after(200, app.iconify)
+    app.mainloop()
