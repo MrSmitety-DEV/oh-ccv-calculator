@@ -41,6 +41,7 @@ class StudioBrowser:
         last = None
         for name in order:
             kw = dict(headless=False, viewport=VIEWPORT, locale="en-US",
+                      chromium_sandbox=True,  # keep the browser's sandbox on (no --no-sandbox)
                       args=["--disable-blink-features=AutomationControlled", "--lang=en-US"],
                       ignore_default_args=["--enable-automation"])
             if name == "brave":
