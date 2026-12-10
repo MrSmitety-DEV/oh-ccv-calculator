@@ -238,7 +238,7 @@ class App(ctk.CTk):
         ctk.CTkButton(fr, text="สแกนใหม่", width=84, height=38, corner_radius=3,
                       fg_color=CARD2, hover_color=LINE, border_width=1, border_color=LINE,
                       font=F(12), command=lambda: self.scan(force=True)).pack(side="left", padx=(0, 8))
-        ctk.CTkButton(fr, text="รีเซ็ต", width=70, height=38, corner_radius=3,
+        ctk.CTkButton(fr, text="เริ่มเดือนใหม่", width=110, height=38, corner_radius=3,
                       fg_color=CARD2, hover_color="#3A1A26", border_width=1, border_color="#5A2236",
                       text_color="#FFB3C0", font=F(12), command=self.reset_round).pack(side="left", padx=(0, 8))
         ctk.CTkButton(fr, text="ตั้งค่า", width=70, height=38, corner_radius=3,
@@ -468,7 +468,7 @@ class App(ctk.CTk):
         self._update_drive_lbl()
         self.progress.set(0)
         self.remember()
-        self.status.set("รีเซ็ตแล้ว • สร้างโฟลเดอร์ของรอบใหม่เพื่อเริ่มแคปภาพ")
+        self.status.set("เริ่มเดือนใหม่ • สร้างโฟลเดอร์ของรอบใหม่เพื่อเริ่มแคปภาพ")
         import datetime as _dt
         # suggest the round that starts after today's (on the 10th that is the next month)
         self.new_round(_dt.date.today() + _dt.timedelta(days=1))
