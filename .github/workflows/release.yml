@@ -1,0 +1,55 @@
+name: Build Windows release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install rapidocr_onnxruntime customtkinter numpy pyinstaller
+          pip uninstall -y opencv-python
+          pip install opencv-python-headless
+
+      - name: Build exe
+        run: >
+          pyinstaller --noconfirm --windowed
+          --name "OH-CCV-Calculator"
+          --icon assets/ccv.ico
+          --add-data "assets;assets"
+          --add-data "ccv_rules.example.json;."
+          --collect-all rapidocr_onnxruntime
+          --collect-all customtkinter
+          ccv_app.pyw
+
+      - name: Zip
+        shell: pwsh
+        run: |
+          Copy-Item ccv_rules.example.json dist/OH-CCV-Calculator/
+          Compress-Archive -Path dist/OH-CCV-Calculator -DestinationPath OH-CCV-Calculator-Windows.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OH-CCV-Calculator-Windows
+          path: OH-CCV-Calculator-Windows.zip
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: OH-CCV-Calculator-Windows.zip
+          generate_release_notes: true

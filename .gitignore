@@ -1,0 +1,7 @@
+# real rates stay private — use ccv_rules.example.json as the template
+ccv_rules.json
+ccv_data.json
+__pycache__/
+build/
+dist/
+*.spec

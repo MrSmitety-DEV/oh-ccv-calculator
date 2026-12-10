@@ -1,0 +1,709 @@
+"""MrSmitety CCV Calculator — pick the best set of lives for the
+Once Human Creator Program livestream reward (Gold, Monthly Regular Task).
+
+1. Choose the folder that holds the YouTube Studio "Video insights" screenshots
+2. Press "สแกนภาพ" — the program reads length / Peak / Average from each image
+3. Fix any value by double-clicking it, click ✓ to drop a live from the count
+4. Press "คำนวณ" — it tries every combination and shows the best ones
+"""
+import itertools
+import json
+import os
+import sys
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+
+import customtkinter as ctk
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ccv_core as core  # noqa: E402
+
+APP_TITLE = "MrSmitety CCV Calculator"
+SETTINGS = Path(os.environ.get("APPDATA", Path.home())) / "MrSmitetyCCV" / "settings.json"
+CACHE_NAME = "ccv_data.json"  # saved inside the screenshot folder
+IMG_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+
+# ---- look
+BG = "#0B0D0F"
+CARD = "#121518"
+CARD2 = "#191D21"
+LINE = "#2B3136"
+TEXT = "#E8EAED"
+MUTED = "#8A93A3"
+TEAL = "#00DCD2"
+TEAL_D = "#00A89F"
+PINK = "#DC1E78"
+PINK_D = "#B0175F"
+RED = "#FF5C6C"
+GREEN = "#3DDC84"
+FONT_NAME = "Leelawadee UI" if sys.platform == "win32" else "Tahoma"
+MONO = "Consolas" if sys.platform == "win32" else "DejaVu Sans Mono"
+
+
+def M(size=13, weight="bold"):
+    return ctk.CTkFont(family=MONO, size=size, weight=weight)
+
+
+def F(size=13, weight="normal"):
+    return ctk.CTkFont(family=FONT_NAME, size=size, weight=weight)
+
+
+def load_settings():
+    try:
+        return json.loads(SETTINGS.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def save_settings(d):
+    try:
+        SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+        SETTINGS.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def card(parent, **kw):
+    return ctk.CTkFrame(parent, fg_color=CARD, corner_radius=3, border_width=1,
+                        border_color=LINE, **kw)
+
+
+def chip(parent, text, fg, color=BG, size=12):
+    return ctk.CTkLabel(parent, text=text, fg_color=fg, text_color=color,
+                        corner_radius=2, font=F(size, "bold"), padx=6, height=22)
+
+
+class App(ctk.CTk):
+    COLS = ("use", "no", "file", "vid", "dur", "peak", "avg", "note")
+    HEAD = {"use": "ใช้", "no": "#", "file": "ไฟล์ภาพ", "vid": "Video ID",
+            "dur": "ความยาว", "peak": "Peak", "avg": "Average", "note": "สถานะ"}
+    WIDTH = {"use": 44, "no": 36, "file": 170, "vid": 120, "dur": 86,
+             "peak": 62, "avg": 72, "note": 150}
+    EDITABLE = {"dur", "peak", "avg"}
+    METHODS = {"ถ่วงตามชั่วโมง": "weighted", "เฉลี่ยรายไลฟ์": "simple"}
+
+    def __init__(self):
+        ctk.set_appearance_mode("dark")
+        super().__init__(fg_color=BG)
+        self.title(APP_TITLE)
+        self._set_icon()
+        self.geometry("1360x860")
+        self.minsize(1120, 700)
+
+        self.settings = load_settings()
+        self.records = []
+        if core.load_rules(self.settings.get("rules_file")) is None:
+            core.load_rules()
+
+        rk, rg = core.ranks(), core.regions()
+        self.rank = tk.StringVar(value=self.settings.get("rank") if self.settings.get("rank") in rk else rk[-1])
+        self.region = tk.StringVar(value=self.settings.get("region") if self.settings.get("region") in rg else rg[0])
+        self._style_tree()
+        self._build_header()
+        self._build_controls()
+        self._build_body()
+        if self.settings.get("folder") and Path(self.settings["folder"]).is_dir():
+            self.load_cache()
+        self._empty_results()
+
+    def _set_icon(self):
+        base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets"
+        try:
+            if sys.platform == "win32":
+                import ctypes
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("MrSmitety.CCVCalculator")
+                ico = str(base / "ccv.ico")
+                self.iconbitmap(ico)
+                self.after(300, lambda: self.iconbitmap(ico))  # CTk resets its own icon at start
+            self._icon = tk.PhotoImage(file=str(base / "ccv_logo_512.png"))
+            self.iconphoto(True, self._icon)
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------ layout
+    def _style_tree(self):
+        st = ttk.Style(self)
+        st.theme_use("clam")
+        st.configure("CCV.Treeview", background=CARD, fieldbackground=CARD,
+                     foreground=TEXT, rowheight=34, borderwidth=0,
+                     font=(FONT_NAME, 11))
+        st.configure("CCV.Treeview.Heading", background=CARD2, foreground=MUTED,
+                     relief="flat", borderwidth=0, font=(FONT_NAME, 10, "bold"),
+                     padding=(4, 8))
+        st.map("CCV.Treeview.Heading", background=[("active", CARD2)])
+        st.map("CCV.Treeview", background=[("selected", "#0F3532")],
+               foreground=[("selected", TEXT)])
+        st.layout("CCV.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
+
+    def _build_header(self):
+        h = tk.Canvas(self, height=74, bg=BG, highlightthickness=0)
+        h.pack(fill="x", padx=22, pady=(14, 4))
+
+        def draw(_=None):
+            h.delete("all")
+            w = h.winfo_width()
+            f = (FONT_NAME, 30, "bold")
+            h.create_text(6, 12, text="CCV", anchor="nw", font=f, fill=PINK)
+            t = h.create_text(2, 8, text="CCV", anchor="nw", font=f, fill=TEAL)
+            x = h.bbox(t)[2] + 16
+            h.create_text(x, 12, text="CALCULATOR", anchor="nw", font=(FONT_NAME, 13, "bold"), fill=TEXT)
+            h.create_text(x, 34, text="Once Human Creator Program  /  เลือกชุดไลฟ์ส่งงานประจำเดือน",
+                          anchor="nw", font=(FONT_NAME, 10), fill=MUTED)
+            h.create_line(0, 70, w, 70, fill=LINE)
+            h.create_rectangle(0, 68, 120, 72, fill=TEAL, outline="")
+            h.create_text(w - 2, 14, text="MRSMITETY", anchor="ne", font=(MONO, 12, "bold"), fill=PINK)
+            h.create_text(w - 2, 34, text=f"{self.rank.get().upper()} / {self.region.get().split(' ')[0]}",
+                          anchor="ne", font=(MONO, 10), fill=MUTED)
+
+        self._draw_header = draw
+        h.bind("<Configure>", draw)
+
+    def _build_controls(self):
+        row = ctk.CTkFrame(self, fg_color="transparent")
+        row.pack(fill="x", padx=22, pady=(4, 10))
+
+        # folder card
+        fc = card(row)
+        fc.pack(side="left", fill="x", expand=True, padx=(0, 10))
+        ctk.CTkLabel(fc, text="01  โฟลเดอร์ภาพ", font=F(12, "bold"), text_color=TEAL).pack(anchor="w", padx=16, pady=(12, 4))
+        fr = ctk.CTkFrame(fc, fg_color="transparent")
+        fr.pack(fill="x", padx=14, pady=(0, 14))
+        self.folder = tk.StringVar(value=self.settings.get("folder", ""))
+        ctk.CTkEntry(fr, textvariable=self.folder, height=38, corner_radius=3,
+                     fg_color=CARD2, border_color=LINE, font=F(13),
+                     placeholder_text="เลือกโฟลเดอร์ที่เก็บภาพแคป Video insights").pack(
+            side="left", fill="x", expand=True, padx=(0, 8))
+        ctk.CTkButton(fr, text="เลือก…", width=80, height=38, corner_radius=3,
+                      fg_color=CARD2, hover_color=LINE, border_width=1, border_color=LINE,
+                      font=F(13), command=self.pick_folder).pack(side="left", padx=(0, 8))
+        self.scan_btn = ctk.CTkButton(fr, text="สแกนภาพ", width=110, height=38, corner_radius=3,
+                                      fg_color=PINK, hover_color=PINK_D, font=F(13, "bold"),
+                                      command=self.scan)
+        self.scan_btn.pack(side="left", padx=(0, 8))
+        ctk.CTkButton(fr, text="สแกนใหม่", width=84, height=38, corner_radius=3,
+                      fg_color=CARD2, hover_color=LINE, border_width=1, border_color=LINE,
+                      font=F(12), command=lambda: self.scan(force=True)).pack(side="left")
+
+        ctk.CTkButton(row, text="คำนวณ", width=150, height=92, corner_radius=3,
+                      fg_color=TEAL, hover_color=TEAL_D, text_color=BG,
+                      font=F(17, "bold"), command=self.calculate).pack(side="left")
+
+        # rules card (own row)
+        row2 = ctk.CTkFrame(self, fg_color="transparent")
+        row2.pack(fill="x", padx=22, pady=(0, 10))
+        rc = card(row2)
+        rc.pack(fill="x")
+        ctk.CTkLabel(rc, text="02  เงื่อนไข", font=F(12, "bold"), text_color=TEAL).pack(anchor="w", padx=16, pady=(12, 4))
+        rr = ctk.CTkFrame(rc, fg_color="transparent")
+        rr.pack(fill="x", padx=14, pady=(0, 14))
+        self.rank_btn = ctk.CTkSegmentedButton(rr, values=core.ranks(), variable=self.rank,
+                               height=38, corner_radius=3, font=F(12, "bold"),
+                               selected_color=PINK, selected_hover_color=PINK_D,
+                               unselected_color=CARD2, fg_color=CARD2,
+                               command=self._on_rank_region)
+        self.rank_btn.pack(side="left", padx=(0, 10))
+        self.region_menu = ctk.CTkOptionMenu(rr, variable=self.region, command=self._on_rank_region, values=core.regions(),
+                          width=150, height=38, corner_radius=3, fg_color=CARD2,
+                          button_color=CARD2, button_hover_color=LINE,
+                          dropdown_fg_color=CARD2, font=F(13))
+        self.region_menu.pack(side="left", padx=(0, 10))
+        inv = {v: k for k, v in self.METHODS.items()}
+        self.method_lbl = tk.StringVar(value=inv.get(self.settings.get("method", "weighted"), "ถ่วงตามชั่วโมง"))
+        ctk.CTkSegmentedButton(rr, values=list(self.METHODS), variable=self.method_lbl,
+                               height=38, corner_radius=3, font=F(12),
+                               selected_color=TEAL_D, selected_hover_color=TEAL_D,
+                               unselected_color=CARD2, fg_color=CARD2).pack(side="left", padx=(0, 10))
+        r = {**core.default_rules(), **self.settings.get("rules", {})}
+        self.min_lives = tk.StringVar(value=str(r["min_lives"]))
+        self.min_h = tk.StringVar(value=f"{r['min_hours']:g}")
+        self.max_h = tk.StringVar(value=f"{r['max_hours']:g}")
+        for label, var in (("ไลฟ์ ≥", self.min_lives), ("ชม. ≥", self.min_h), ("ชม. ≤", self.max_h)):
+            ctk.CTkLabel(rr, text=label, font=F(12), text_color=MUTED).pack(side="left", padx=(10, 4))
+            ctk.CTkEntry(rr, textvariable=var, width=48, height=38, corner_radius=3,
+                         fg_color=CARD2, border_color=LINE, justify="center",
+                         font=F(13, "bold")).pack(side="left", padx=(0, 8))
+        self.rules_lbl = tk.StringVar()
+        ctk.CTkButton(rr, text="ไฟล์เรท…", width=90, height=38, corner_radius=3,
+                      fg_color=CARD2, hover_color=LINE, border_width=1, border_color=LINE,
+                      font=F(12), command=self.pick_rules).pack(side="right")
+        ctk.CTkLabel(rr, textvariable=self.rules_lbl, font=F(11), text_color=MUTED).pack(side="right", padx=8)
+        self._update_rules_lbl()
+
+
+    def _update_rules_lbl(self):
+        if core.CFG_PATH is None:
+            self.rules_lbl.set("ยังไม่มีไฟล์เรท")
+        elif not core.has_rates():
+            self.rules_lbl.set(f"{core.CFG_PATH.name} (ยังไม่ได้ใส่เรท)")
+        else:
+            self.rules_lbl.set(f"เรท: {core.CFG_PATH.name}")
+
+    def pick_rules(self):
+        f = filedialog.askopenfilename(title="เลือกไฟล์เรท ccv_rules.json",
+                                       filetypes=[("JSON", "*.json")])
+        if not f:
+            return
+        if core.load_rules(f) is None:
+            messagebox.showerror(APP_TITLE, "อ่านไฟล์เรทไม่ได้ ตรวจรูปแบบไฟล์อีกครั้ง")
+            if core.load_rules(self.settings.get("rules_file")) is None:
+                core.load_rules()
+            return
+        # keep a copy in AppData so it is found next time
+        try:
+            dst = core.user_rules_path()
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_text(Path(f).read_text(encoding="utf-8"), encoding="utf-8")
+            core.load_rules(dst)
+        except Exception:
+            pass
+        self.settings["rules_file"] = str(core.CFG_PATH)
+        self.rank_btn.configure(values=core.ranks())
+        self.region_menu.configure(values=core.regions())
+        if self.rank.get() not in core.ranks():
+            self.rank.set(core.ranks()[-1])
+        if self.region.get() not in core.regions():
+            self.region.set(core.regions()[0])
+        d = core.default_rules()
+        self.min_lives.set(str(d["min_lives"]))
+        self.min_h.set(f"{d['min_hours']:g}")
+        self.max_h.set(f"{d['max_hours']:g}")
+        self._update_rules_lbl()
+        self._on_rank_region()
+
+    def _on_rank_region(self, _=None):
+        self.remember()
+        self._draw_header()
+        self._empty_results()
+
+    def _build_body(self):
+        body = ctk.CTkFrame(self, fg_color="transparent")
+        body.pack(fill="both", expand=True, padx=22, pady=(0, 18))
+        body.grid_columnconfigure(0, weight=11)
+        body.grid_columnconfigure(1, weight=9)
+        body.grid_rowconfigure(0, weight=1)
+
+        # table card
+        tc = card(body)
+        tc.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
+        top = ctk.CTkFrame(tc, fg_color="transparent")
+        top.pack(fill="x", padx=16, pady=(12, 6))
+        ctk.CTkLabel(top, text="03  ไลฟ์ในรอบนี้", font=F(13, "bold"), text_color=TEAL).pack(side="left")
+        self.count_chip = chip(top, "0 ไลฟ์", CARD2, MUTED)
+        self.count_chip.pack(side="left", padx=8)
+        ctk.CTkLabel(top, text="ดับเบิลคลิก = แก้ค่า   คลิกช่องใช้ = เอาเข้า/ออก",
+                     font=F(11), text_color=MUTED).pack(side="right")
+
+        holder = ctk.CTkFrame(tc, fg_color=CARD, corner_radius=0)
+        holder.pack(fill="both", expand=True, padx=10)
+        self.tree = ttk.Treeview(holder, columns=self.COLS, show="headings",
+                                 style="CCV.Treeview")
+        for c in self.COLS:
+            self.tree.heading(c, text=self.HEAD[c])
+            self.tree.column(c, width=self.WIDTH[c], minwidth=30,
+                             anchor="w" if c in ("file", "note") else "center",
+                             stretch=c in ("file", "note"))
+        sb = ctk.CTkScrollbar(holder, command=self.tree.yview, fg_color=CARD,
+                              button_color=LINE)
+        self.tree.configure(yscrollcommand=sb.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        sb.pack(side="left", fill="y")
+        self.tree.tag_configure("odd", background="#15191C")
+        self.tree.tag_configure("warn", background="#3A1A26", foreground="#FFB3C0")
+        self.tree.tag_configure("off", foreground="#5C6370")
+        self.tree.bind("<Button-1>", self.on_click)
+        self.tree.bind("<Double-1>", self.on_double)
+
+        foot = ctk.CTkFrame(tc, fg_color="transparent")
+        foot.pack(fill="x", padx=16, pady=(8, 14))
+        self.progress = ctk.CTkProgressBar(foot, height=4, corner_radius=0,
+                                           progress_color=PINK, fg_color=CARD2)
+        self.progress.set(0)
+        self.progress.pack(fill="x", pady=(0, 8))
+        self.status = tk.StringVar(value="เลือกโฟลเดอร์ภาพแล้วกด สแกนภาพ")
+        ctk.CTkLabel(foot, textvariable=self.status, font=F(12), text_color=MUTED,
+                     anchor="w", justify="left", wraplength=640).pack(fill="x")
+
+        # results card
+        res = card(body)
+        res.grid(row=0, column=1, sticky="nsew")
+        ctk.CTkLabel(res, text="04  ผลลัพธ์", font=F(13, "bold"), text_color=TEAL).pack(anchor="w", padx=16, pady=(12, 4))
+        self.res = ctk.CTkScrollableFrame(res, fg_color="transparent",
+                                          scrollbar_button_color=LINE)
+        self.res.pack(fill="both", expand=True, padx=6, pady=(0, 10))
+
+    # ------------------------------------------------------------ folder / cache
+    def pick_folder(self):
+        d = filedialog.askdirectory(initialdir=self.folder.get() or None)
+        if d:
+            self.folder.set(d)
+            self.records = []
+            self.load_cache()
+            self.refresh()
+            self._empty_results()
+
+    def cache_path(self):
+        return Path(self.folder.get()) / CACHE_NAME
+
+    def load_cache(self):
+        try:
+            data = json.loads(self.cache_path().read_text(encoding="utf-8"))
+            self.records = data.get("records", [])
+            self.refresh()
+            self.status.set(f"โหลดข้อมูลที่เคยสแกนไว้ {len(self.records)} ไลฟ์ — กด สแกนภาพ ถ้ามีภาพใหม่")
+        except Exception:
+            self.records = []
+
+    def save_cache(self):
+        try:
+            self.cache_path().write_text(json.dumps({"records": self.records},
+                                                    ensure_ascii=False, indent=1),
+                                         encoding="utf-8")
+        except Exception as e:
+            self.status.set(f"บันทึกข้อมูลไม่ได้: {e}")
+
+    def method(self):
+        return self.METHODS.get(self.method_lbl.get(), "weighted")
+
+    def remember(self):
+        self.settings.update(folder=self.folder.get(), region=self.region.get(),
+                             rank=self.rank.get(),
+                             method=self.method(), rules=self.rules())
+        save_settings(self.settings)
+
+    # ------------------------------------------------------------ scanning
+    def scan(self, force=False):
+        folder = Path(self.folder.get())
+        if not folder.is_dir():
+            messagebox.showwarning(APP_TITLE, "เลือกโฟลเดอร์ภาพก่อนครับ")
+            return
+        files = sorted(p for p in folder.iterdir() if p.suffix.lower() in IMG_EXT)
+        if not files:
+            messagebox.showinfo(APP_TITLE, "ไม่พบไฟล์ภาพในโฟลเดอร์นี้")
+            return
+        known = set()
+        if not force:
+            for r in self.records:
+                known.update(r.get("files", []))
+        todo = [p for p in files if p.name not in known]
+        self.remember()
+        self.scan_btn.configure(state="disabled", text="กำลังสแกน…")
+        self.progress.set(0)
+
+        def work():
+            raw = []
+            for i, p in enumerate(todo, 1):
+                self.after(0, self.status.set, f"กำลังอ่านภาพ {i}/{len(todo)}: {p.name}")
+                try:
+                    r = core.parse_screenshot(p)
+                except Exception as e:
+                    r = {"video_id": None, "title": "", "duration_h": None,
+                         "peak": None, "avg": None, "note": f"ผิดพลาด: {e}"}
+                r["file"] = p.name
+                raw.append(r)
+                self.after(0, self.progress.set, i / max(1, len(todo)))
+            self.after(0, self._scan_done, raw, force, {p.name for p in files})
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _scan_done(self, raw, force, present):
+        old = [] if force else [r for r in self.records
+                                if any(f in present for f in r.get("files", []))]
+        old_flat = [{**r, "file": " + ".join(r["files"])} for r in old]
+        merged = core.merge_duplicates(old_flat + raw)
+        recs = []
+        for m in merged:
+            files = [f.strip() for f in m["file"].split(" + ")]
+            prev = next((r for r in old if r.get("files") == files), {})
+            recs.append({"files": files, "video_id": m.get("video_id"),
+                         "title": m.get("title", ""), "duration_h": m.get("duration_h"),
+                         "peak": m.get("peak"), "avg": m.get("avg"),
+                         "note": m.get("note", ""), "use": prev.get("use", True)})
+        self.records = recs
+        self.save_cache()
+        self.refresh()
+        self.progress.set(1)
+        self.scan_btn.configure(state="normal", text="สแกนภาพ")
+        bad = sum(1 for r in recs if r["duration_h"] is None or r["avg"] is None)
+        msg = f"สแกนเสร็จ: {len(recs)} ไลฟ์"
+        if bad:
+            msg += f"  •  {bad} แถวขาดข้อมูล (แถวสีแดง) ดับเบิลคลิกเพื่อกรอกเอง หรือคลิก ✓ เพื่อตัดออก"
+        self.status.set(msg)
+
+    # ------------------------------------------------------------ table
+    def refresh(self):
+        self.tree.delete(*self.tree.get_children())
+        for i, r in enumerate(self.records):
+            r["no"] = i + 1
+            missing = r.get("duration_h") is None or r.get("avg") is None
+            use = r.get("use", True)
+            if missing:
+                tags, note = ("warn",), r.get("note") or "ข้อมูลไม่ครบ"
+            elif not use:
+                tags, note = ("off",), "ไม่นับ"
+            else:
+                tags, note = (("odd",) if i % 2 else ()), (r.get("note") or "พร้อม")
+            self.tree.insert("", "end", iid=str(i), tags=tags, values=(
+                "✓" if use else "—", i + 1, " + ".join(r.get("files", [])),
+                r.get("video_id") or "",
+                core.fmt_hours(r["duration_h"]) if r.get("duration_h") else "",
+                "" if r.get("peak") is None else r["peak"],
+                "" if r.get("avg") is None else r["avg"], note))
+        n_use = sum(1 for r in self.records if r.get("use", True))
+        self.count_chip.configure(text=f"{n_use}/{len(self.records)} ไลฟ์")
+
+    def _cell(self, ev):
+        if self.tree.identify_region(ev.x, ev.y) != "cell":
+            return None, None, None
+        colid = self.tree.identify_column(ev.x)
+        return self.COLS[int(colid[1:]) - 1], self.tree.identify_row(ev.y), colid
+
+    def on_click(self, ev):
+        col, row, _ = self._cell(ev)
+        if col == "use" and row:
+            r = self.records[int(row)]
+            r["use"] = not r.get("use", True)
+            self.save_cache()
+            self.refresh()
+
+    def on_double(self, ev):
+        col, row, colid = self._cell(ev)
+        if col not in self.EDITABLE or not row:
+            return
+        x, y, w, h = self.tree.bbox(row, colid)
+        e = tk.Entry(self.tree, justify="center", bg=CARD2, fg=TEXT, insertbackground=TEAL,
+                     relief="flat", highlightthickness=2, highlightcolor=TEAL,
+                     font=(FONT_NAME, 11, "bold"))
+        e.place(x=x, y=y, width=w, height=h)
+        e.insert(0, self.tree.set(row, col))
+        e.select_range(0, "end")
+        e.focus()
+        key = {"dur": "duration_h", "peak": "peak", "avg": "avg"}[col]
+
+        def commit(_=None):
+            val = e.get().strip()
+            e.destroy()
+            r = self.records[int(row)]
+            try:
+                if val == "":
+                    r[key] = None
+                elif col == "dur":
+                    hrs = core.parse_duration(val)
+                    r[key] = hrs if hrs is not None else float(val)
+                else:
+                    r[key] = float(val) if "." in val else int(val)
+            except ValueError:
+                messagebox.showwarning(APP_TITLE, "ใส่ตัวเลข หรือเวลาแบบ 1:39:41")
+                return
+            if r.get("duration_h") and r.get("avg") is not None:
+                r["note"] = "แก้ค่าเอง"
+            self.save_cache()
+            self.refresh()
+
+        e.bind("<Return>", commit)
+        e.bind("<FocusOut>", commit)
+        e.bind("<Escape>", lambda _: e.destroy())
+
+    # ------------------------------------------------------------ calculate
+    def rules(self):
+        try:
+            return {"min_lives": int(float(self.min_lives.get())),
+                    "min_hours": float(self.min_h.get()),
+                    "max_hours": float(self.max_h.get())}
+        except ValueError:
+            return dict(core.DEFAULT_RULES)
+
+    def _clear_results(self):
+        for w in self.res.winfo_children():
+            w.destroy()
+
+    def _empty_results(self):
+        self._clear_results()
+        ctk.CTkLabel(self.res, text="ยังไม่ได้คำนวณ",
+                     font=F(13), text_color=MUTED).pack(pady=40)
+
+    def _msg(self, text, color=MUTED, size=12, bold=False, pady=(4, 4)):
+        ctk.CTkLabel(self.res, text=text, font=F(size, "bold" if bold else "normal"),
+                     text_color=color, anchor="w", justify="left",
+                     wraplength=480).pack(fill="x", padx=10, pady=pady)
+
+    def calculate(self):
+        self.remember()
+        rules, region, method = self.rules(), self.region.get(), self.method()
+        lives = [r for r in self.records if r.get("use", True)
+                 and r.get("duration_h") and r.get("avg") is not None]
+        skipped = [r for r in self.records if r.get("use", True) and r not in lives]
+        self._clear_results()
+        if len(lives) > 22:
+            self._msg("ไลฟ์เยอะเกิน 22 รายการ คำนวณจะช้ามาก ตัดบางไลฟ์ออกก่อนครับ", RED, 13, True)
+            return
+        if len(lives) < rules["min_lives"]:
+            self._msg(f"มีไลฟ์ที่ใช้ได้ {len(lives)} รายการ แต่ต้องมีอย่างน้อย {rules['min_lives']} ไลฟ์",
+                      RED, 13, True, (20, 4))
+            return
+
+        if skipped:
+            self._msg("ข้ามไป (ข้อมูลไม่ครบ): " + ", ".join(f"#{r['no']}" for r in skipped), RED)
+        rank = self.rank.get()
+        if rank not in core.live_reward_ranks():
+            self._rank_info(rank, region, lives, method)
+            return
+        if not core.has_rates():
+            self._status_banner("ยังไม่ได้ใส่เรทค่าไลฟ์",
+                                "กด ไฟล์เรท… แล้วเลือก ccv_rules.json ที่กรอกเรทจากเอกสาร Creator Program ของคุณ "
+                                "(ตอนนี้จัดอันดับตาม ACV อย่างเดียว)", PINK)
+
+        strict, capped = core.best_combos(lives, region, rules, method, top=5)
+        if strict:
+            self._status_banner("ผ่านกฎครบทุกข้อ", f"≥{rules['min_lives']} ไลฟ์ • {rules['min_hours']:g}–{rules['max_hours']:g} ชม.", GREEN)
+            results = strict
+        else:
+            self._status_banner("ไม่มีชุดไหนผ่านกฎครบ",
+                                f"ด้านล่างคือกรณีทีมงานยอมนับแค่ {rules['max_hours']:g} ชม. (ต้องถามก่อน)", PINK)
+            results = capped
+
+        if results:
+            self._kpis(results[0], rules)
+            for rank, r in enumerate(results, 1):
+                self._result_card(rank, r, lives, region, rules, method)
+        if not strict:
+            hint = self.short_stream_hint(lives, region, rules, method)
+            if hint:
+                self._hint_card(*hint)
+
+    def _rank_info(self, rank, region, lives, method):
+        self._status_banner(f"{rank} ยังไม่มีค่าไลฟ์รายเดือน",
+                            "Monthly Regular Task (จ่ายตาม ACV ต่อชั่วโมง) มีเฉพาะ Gold ที่เซ็นสัญญาแล้ว", PINK)
+        b = ctk.CTkFrame(self.res, fg_color=CARD2, corner_radius=2, border_width=1, border_color=LINE)
+        b.pack(fill="x", padx=6, pady=(0, 12))
+        ctk.CTkLabel(b, text=f"สิ่งที่ {rank} ได้", font=F(12, "bold"), text_color=TEAL,
+                     anchor="w").pack(fill="x", padx=14, pady=(12, 4))
+        for t in core.rank_tasks(rank) or ["(ไม่ได้ระบุในไฟล์เรท)"]:
+            ctk.CTkLabel(b, text="–  " + t, font=F(12), text_color=TEXT, anchor="w",
+                         justify="left").pack(fill="x", padx=14)
+        hrs = sum(l["duration_h"] for l in lives)
+        acv = core.evaluate(lives, region, core.DEFAULT_RULES, method)["acv"]
+        ctk.CTkFrame(b, height=1, fg_color=LINE).pack(fill="x", padx=14, pady=10)
+        for k, v in (("ไลฟ์ที่นับ", f"{len(lives)}"), ("ชั่วโมงรวม", core.fmt_hours(hrs)),
+                     ("ACV รวมทุกไลฟ์", f"{acv:.1f}")):
+            rr = ctk.CTkFrame(b, fg_color="transparent")
+            rr.pack(fill="x", padx=14)
+            ctk.CTkLabel(rr, text=k, font=F(12), text_color=MUTED).pack(side="left")
+            ctk.CTkLabel(rr, text=v, font=M(13), text_color=TEXT).pack(side="right")
+        ctk.CTkFrame(b, height=12, fg_color="transparent").pack()
+
+        rks = core.ranks()
+        if rank not in rks or rks.index(rank) + 1 >= len(rks):
+            return
+        nxt = rks[rks.index(rank) + 1]
+        ctk.CTkLabel(self.res, text=f"เกณฑ์ขึ้น {nxt}  ({region})", font=F(13, "bold"),
+                     text_color=TEXT, anchor="w").pack(fill="x", padx=8, pady=(4, 4))
+        for t in core.rank_standards(nxt, region) or ["(ไม่ได้ระบุในไฟล์เรท)"]:
+            ctk.CTkLabel(self.res, text="–  " + t, font=F(12), text_color=MUTED, anchor="w",
+                         justify="left", wraplength=340).pack(fill="x", padx=8)
+        ctk.CTkLabel(self.res, text="ผ่านแค่แพลตฟอร์มเดียวก็สมัครได้ / รีวิวแรงค์ทุกเดือน วันที่ 25 ถึง 5 ของเดือนถัดไป",
+                     font=F(11), text_color=MUTED, anchor="w", justify="left",
+                     wraplength=440).pack(fill="x", padx=8, pady=(8, 0))
+
+    def _status_banner(self, title, sub, color):
+        b = ctk.CTkFrame(self.res, fg_color="transparent")
+        b.pack(fill="x", padx=6, pady=(6, 10))
+        ctk.CTkFrame(b, width=4, height=10, fg_color=color, corner_radius=0).pack(side="left", fill="y")
+        box = ctk.CTkFrame(b, fg_color="transparent")
+        box.pack(side="left", fill="x", padx=10)
+        ctk.CTkLabel(box, text=title, text_color=color, font=F(14, "bold"), anchor="w").pack(fill="x")
+        ctk.CTkLabel(box, text=sub, text_color=MUTED, font=F(11), anchor="w",
+                     justify="left", wraplength=300).pack(fill="x")
+
+    def _kpis(self, r, rules):
+        # one big "receipt" block for the best set instead of dashboard tiles
+        b = ctk.CTkFrame(self.res, fg_color=CARD2, corner_radius=2, border_width=1, border_color=TEAL)
+        b.pack(fill="x", padx=6, pady=(0, 12))
+        top = ctk.CTkFrame(b, fg_color="transparent")
+        top.pack(fill="x", padx=14, pady=(12, 0))
+        ctk.CTkLabel(top, text="ส่งชุดนี้", font=F(12, "bold"), text_color=TEAL).pack(side="left")
+        ctk.CTkLabel(top, text=f"ACV {r['acv']:.1f}", font=M(13), text_color=TEXT).pack(side="right")
+        nos = "  ".join(f"#{l['no']}" for l in sorted(r["lives"], key=lambda l: l["no"]))
+        ctk.CTkLabel(b, text=nos, font=M(26), text_color=TEXT, anchor="w").pack(fill="x", padx=14, pady=(2, 2))
+        line = ctk.CTkFrame(b, height=1, fg_color=LINE)
+        line.pack(fill="x", padx=14, pady=6)
+        rows = (("ชั่วโมงรวม", core.fmt_hours(r["hours"])),
+                ("ชั่วโมงที่นับ", f"{r['paid_hours']:.2f}"),
+                ("เรทต่อชั่วโมง", f"{r['rate']:g}"),
+                ("Crystgin", f"{r['crystgin']:,}"))
+        for k, v in rows:
+            rr = ctk.CTkFrame(b, fg_color="transparent")
+            rr.pack(fill="x", padx=14)
+            ctk.CTkLabel(rr, text=k, font=F(12), text_color=MUTED).pack(side="left")
+            ctk.CTkLabel(rr, text=v, font=M(13), text_color=TEXT).pack(side="right")
+        tot = ctk.CTkFrame(b, fg_color="transparent")
+        tot.pack(fill="x", padx=14, pady=(8, 12))
+        ctk.CTkLabel(tot, text="รายได้โดยประมาณ", font=F(13, "bold"), text_color=TEXT).pack(side="left")
+        ctk.CTkLabel(tot, text=f"{r['pay']:.2f}", font=M(24), text_color=PINK).pack(side="right")
+
+    def _result_card(self, rank, r, lives, region, rules, method):
+        if rank == 1:
+            hdr = ctk.CTkFrame(self.res, fg_color="transparent")
+            hdr.pack(fill="x", padx=6, pady=(4, 2))
+            for txt, w in (("อันดับ", 52), ("ไลฟ์ที่ใช้", 0), ("ACV", 60), ("รายได้", 70)):
+                ctk.CTkLabel(hdr, text=txt, font=F(10), text_color=MUTED, width=w,
+                             anchor="w" if w == 0 else "e").pack(side="left", fill="x", expand=(w == 0))
+        row = ctk.CTkFrame(self.res, fg_color="transparent")
+        row.pack(fill="x", padx=6)
+        col = TEAL if rank == 1 else TEXT
+        ctk.CTkLabel(row, text=f"{rank:02d}", font=M(14), text_color=col, width=52, anchor="w").pack(side="left")
+        lv = ctk.CTkFrame(row, fg_color="transparent")
+        lv.pack(side="left", fill="x", expand=True, pady=6)
+        used = {id(l) for l in r["lives"]}
+        for l in sorted(lives, key=lambda l: l["no"]):
+            on = id(l) in used
+            chip(lv, f"{l['no']}", TEAL_D if on else CARD, BG if on else "#4A5158", 11).pack(side="left", padx=1)
+        ctk.CTkLabel(row, text=f"{r['acv']:.1f}", font=M(13), text_color=col, width=60, anchor="e").pack(side="left")
+        ctk.CTkLabel(row, text=f"{r['pay']:.0f}", font=M(13), text_color=PINK if rank == 1 else TEXT,
+                     width=70, anchor="e").pack(side="left")
+        other = "simple" if method == "weighted" else "weighted"
+        alt = core.evaluate(r["lives"], region, rules, other)["acv"]
+        oname = "เฉลี่ยรายไลฟ์" if other == "simple" else "ถ่วงชั่วโมง"
+        over = f" / เกิน {core.fmt_hours(r['over'])}" if r["over"] else ""
+        ctk.CTkLabel(self.res, text=(f"{core.fmt_hours(r['hours'])} ชม. / {len(r['lives'])} ไลฟ์{over}\n"
+                                     f"เรท {core.tier_label(r['acv'], region)} = {r['rate']:g}/ชม.\n"
+                                     f"Crystgin {r['crystgin']:,} / ถ้าคิดแบบ{oname} {alt:.1f}"),
+                     font=F(11), text_color=MUTED, anchor="w", justify="left").pack(fill="x", padx=(64, 6))
+        ctk.CTkFrame(self.res, height=1, fg_color=LINE).pack(fill="x", padx=6, pady=(6, 0))
+
+    def _hint_card(self, combo, room):
+        c = ctk.CTkFrame(self.res, fg_color="transparent")
+        c.pack(fill="x", padx=6, pady=(14, 4))
+        ctk.CTkFrame(c, width=4, height=10, fg_color=PINK, corner_radius=0).pack(side="left", fill="y")
+        box = ctk.CTkFrame(c, fg_color="transparent")
+        box.pack(side="left", fill="x", padx=10)
+        ctk.CTkLabel(box, text="ถ้ายังไลฟ์เพิ่มได้อีก 1 ครั้งในรอบนี้", font=F(13, "bold"),
+                     text_color=PINK, anchor="w").pack(fill="x")
+        nos = ", ".join(f"#{l['no']}" for l in sorted(combo["lives"], key=lambda l: l["no"]))
+        ctk.CTkLabel(box, text=(f"ใช้ {nos} รวม {core.fmt_hours(combo['hours'])} ชม. ACV {combo['acv']:.1f}\n"
+                                f"ไลฟ์ใหม่ยาวได้ไม่เกิน {core.fmt_hours(room)} ชม. (เผื่อไว้ 5–10 นาที)"),
+                     font=F(12), text_color=TEXT, justify="left", anchor="w").pack(fill="x")
+
+    @staticmethod
+    def short_stream_hint(lives, region, rules, method):
+        """Best set that still leaves room for one more stream within max hours."""
+        need = rules["min_lives"] - 1
+        if need < 1 or len(lives) < need:
+            return None
+        best = None
+        for k in range(need, len(lives) + 1):
+            for combo in itertools.combinations(lives, k):
+                hrs = sum(l["duration_h"] for l in combo)
+                room = rules["max_hours"] - hrs
+                if room < 0.5:
+                    continue
+                r = core.evaluate(list(combo), region, rules, method)
+                key = (r["rate"], r["acv"])
+                if best is None or key > best[0]:
+                    best = (key, r, room)
+        return (best[1], best[2]) if best else None
+
+
+if __name__ == "__main__":
+    App().mainloop()
