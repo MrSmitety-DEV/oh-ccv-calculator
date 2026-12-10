@@ -118,6 +118,8 @@ class App(ctk.CTk):
         self._empty_results()
         self.hotkey = snip.HotKey(self, self.settings.get("hotkey", self.DEFAULT_HOTKEY), self.capture)
         self._update_cap_btn()
+        if self.hotkey.error:
+            self.status.set(self.hotkey.error)
         if self.settings.get("check_updates", True):
             self.after(1500, self.check_updates)
 
@@ -405,6 +407,8 @@ class App(ctk.CTk):
         self.remember()
         self.hotkey.set(combo)
         self._update_cap_btn()
+        if self.hotkey.error:
+            messagebox.showwarning(APP_TITLE, self.hotkey.error)
 
     def _update_cap_btn(self):
         self.cap_btn.configure(text=f"แคปภาพ  {snip.pretty(self.hotkey.combo)}")

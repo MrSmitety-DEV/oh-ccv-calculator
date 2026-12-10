@@ -107,22 +107,95 @@ class SnipOverlay:
         self.on_done(img)
 
 
+_VK_NAMES = {"space": 0x20, "print": 0x2C, "print_screen": 0x2C, "insert": 0x2D, "delete": 0x2E,
+             "home": 0x24, "end": 0x23, "page_up": 0x21, "page_down": 0x22, "prior": 0x21, "next": 0x22,
+             "pause": 0x13, "scroll_lock": 0x91, "up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27}
+
+
+def combo_to_win32(combo):
+    """'<ctrl>+<alt>+c' -> (modifiers, virtual-key) for RegisterHotKey, or None."""
+    mods, vk = 0, None
+    for part in (combo or "").lower().split("+"):
+        part = part.strip()
+        if part in ("<ctrl>", "<ctrl_l>", "<ctrl_r>"):
+            mods |= 0x0002
+        elif part in ("<alt>", "<alt_l>", "<alt_r>", "<alt_gr>"):
+            mods |= 0x0001
+        elif part in ("<shift>", "<shift_l>", "<shift_r>"):
+            mods |= 0x0004
+        elif part in ("<cmd>", "<win>"):
+            mods |= 0x0008
+        else:
+            key = part.strip("<>")
+            if len(key) == 1 and key.isalnum():
+                vk = ord(key.upper())
+            elif key.startswith("f") and key[1:].isdigit() and 1 <= int(key[1:]) <= 24:
+                vk = 0x6F + int(key[1:])
+            else:
+                vk = _VK_NAMES.get(key)
+    return (mods, vk) if vk else None
+
+
 class HotKey:
-    """Global hotkey (works while another app is in front). The callback is passed
-    back to the Tk thread by polling, because Tk is not thread-safe."""
+    """Global hotkey (works while another app is in front).
+    Windows: native RegisterHotKey (reliable with Ctrl/Alt + letter).
+    Other systems: pynput. The callback runs on the Tk thread via polling."""
 
     def __init__(self, root, combo, callback):
         self.root, self.callback = root, callback
         self.listener = None
+        self._thread = None
+        self._tid = None
         self.fired = False
+        self.error = ""
         self.set(combo)
         self._poll()
 
     def set(self, combo):
         self.stop()
         self.combo = combo
+        self.error = ""
         if not combo:
             return
+        if sys.platform == "win32":
+            self._start_win32(combo)
+        else:
+            self._start_pynput(combo)
+
+    # --- windows
+    def _start_win32(self, combo):
+        parsed = combo_to_win32(combo)
+        if not parsed:
+            self.error = f"ปุ่มลัด {pretty(combo)} ใช้ไม่ได้"
+            return
+        mods, vk = parsed
+        import threading
+        ready = threading.Event()
+
+        def loop():
+            import ctypes
+            from ctypes import wintypes
+            user32 = ctypes.windll.user32
+            kernel32 = ctypes.windll.kernel32
+            self._tid = kernel32.GetCurrentThreadId()
+            ok = user32.RegisterHotKey(None, 1, mods | 0x4000, vk)  # 0x4000 = MOD_NOREPEAT
+            if not ok:
+                self.error = f"ปุ่มลัด {pretty(combo)} ถูกโปรแกรมอื่นใช้อยู่ ลองเปลี่ยนปุ่มในหน้าตั้งค่า"
+                ready.set()
+                return
+            ready.set()
+            msg = wintypes.MSG()
+            while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                if msg.message == 0x0312:  # WM_HOTKEY
+                    self.fired = True
+            user32.UnregisterHotKey(None, 1)
+
+        self._thread = threading.Thread(target=loop, daemon=True)
+        self._thread.start()
+        ready.wait(2)
+
+    # --- others
+    def _start_pynput(self, combo):
         try:
             from pynput import keyboard
             self.listener = keyboard.GlobalHotKeys({combo: self._fire})
@@ -148,6 +221,14 @@ class HotKey:
             except Exception:
                 pass
             self.listener = None
+        if self._thread and self._tid:
+            try:
+                import ctypes
+                ctypes.windll.user32.PostThreadMessageW(self._tid, 0x0012, 0, 0)  # WM_QUIT
+                self._thread.join(1)
+            except Exception:
+                pass
+        self._thread = self._tid = None
 
 
 # ---- helpers to turn a Tk key event into pynput's "<ctrl>+<alt>+c" format
