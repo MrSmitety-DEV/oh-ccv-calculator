@@ -514,7 +514,8 @@ class App(ctk.CTk):
 
     def studio(self):
         import studio_capture
-        return studio_capture.StudioBrowser(SETTINGS.parent / "browser")
+        return studio_capture.StudioBrowser(SETTINGS.parent / "browser",
+                                            self.settings.get("studio_browser", "brave"))
 
     def studio_login(self):
         def work():

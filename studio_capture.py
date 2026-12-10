@@ -1,4 +1,4 @@
-"""Open YouTube Studio in a real Chrome/Edge window, scroll to the
+"""Open YouTube Studio in a real Brave/Chrome/Edge window, scroll to the
 "Concurrent viewers" card of each live and save a screenshot.
 
 The browser uses its own profile (kept in AppData), so you sign in to YouTube
@@ -16,23 +16,47 @@ class NeedLogin(Exception):
     pass
 
 
+def find_brave():
+    """brave.exe in the usual install places (per-user or all users)."""
+    import os
+    for base in (os.environ.get("LOCALAPPDATA"), os.environ.get("PROGRAMFILES"),
+                 os.environ.get("PROGRAMFILES(X86)")):
+        if base:
+            p = Path(base) / "BraveSoftware" / "Brave-Browser" / "Application" / "brave.exe"
+            if p.exists():
+                return p
+    return None
+
+
+BROWSERS = {"brave": "Brave", "chrome": "Chrome", "msedge": "Edge"}
+
+
 class StudioBrowser:
-    def __init__(self, profile_root):
+    def __init__(self, profile_root, prefer="brave"):
         self.root = Path(profile_root)
+        self.prefer = prefer if prefer in BROWSERS else "brave"
 
     def _launch(self, pw):
+        order = [self.prefer] + [b for b in BROWSERS if b != self.prefer]
         last = None
-        for channel in ("chrome", "msedge"):
+        for name in order:
+            kw = dict(headless=False, viewport=VIEWPORT, locale="en-US",
+                      args=["--disable-blink-features=AutomationControlled", "--lang=en-US"],
+                      ignore_default_args=["--enable-automation"])
+            if name == "brave":
+                exe = find_brave()
+                if not exe:
+                    last = "ไม่พบ Brave ในเครื่อง"
+                    continue
+                kw["executable_path"] = str(exe)
+            else:
+                kw["channel"] = name
             try:
-                ctx = pw.chromium.launch_persistent_context(
-                    str(self.root / channel), channel=channel, headless=False,
-                    viewport=VIEWPORT, locale="en-US",
-                    args=["--disable-blink-features=AutomationControlled", "--lang=en-US"],
-                    ignore_default_args=["--enable-automation"])
-                return ctx
-            except Exception as e:  # browser not installed → try the next one
+                # its own profile folder per browser (separate from your everyday profile)
+                return pw.chromium.launch_persistent_context(str(self.root / name), **kw)
+            except Exception as e:  # not installed / failed → try the next one
                 last = e
-        raise RuntimeError(f"เปิด Chrome / Edge ไม่ได้: {last}")
+        raise RuntimeError(f"เปิด Brave / Chrome / Edge ไม่ได้: {last}")
 
     # ------------------------------------------------------------ login
     def login(self, on_status=None):

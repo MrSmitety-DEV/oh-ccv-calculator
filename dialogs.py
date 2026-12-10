@@ -241,8 +241,16 @@ class SettingsDialog(_Dialog):
         ctk.CTkLabel(r2, text="เบราว์เซอร์สำหรับแคป YouTube Studio", font=F(12), text_color=TEXT,
                      anchor="w").pack(side="left", fill="x", expand=True)
         _btn(r2, "เปิดเพื่อล็อกอิน", self.app.studio_login, width=160).pack(side="right")
+        names = {"brave": "Brave", "chrome": "Chrome", "msedge": "Edge"}
+        self.browser = tk.StringVar(value=names.get(st.get("studio_browser", "brave"), "Brave"))
+        ctk.CTkSegmentedButton(B, values=list(names.values()), variable=self.browser, height=32,
+                               corner_radius=3, font=F(12), selected_color=TEAL_D,
+                               selected_hover_color=TEAL_D, unselected_color=CARD2, fg_color=CARD2,
+                               command=lambda v: (self.app.settings.update(
+                                   studio_browser={b: a for a, b in names.items()}[v]), self.app.remember())
+                               ).pack(anchor="w", padx=20, pady=(6, 0))
         ctk.CTkLabel(B, text="API ใช้ไฟล์ client_secret เดียวกับ Drive (ต้องเปิด YouTube Data API v3 และ YouTube Analytics API)\n"
-                             "เบราว์เซอร์แคปภาพ: ล็อกอิน YouTube ในหน้าต่างที่เปิดขึ้นมาครั้งเดียว แล้วปิดหน้าต่าง",
+                             "เบราว์เซอร์แคปภาพ: ใช้โปรไฟล์แยกของโปรแกรม (ไม่ปนกับที่ใช้ประจำ) ล็อกอิน YouTube ครั้งเดียว แล้วปิดหน้าต่าง",
                      font=F(11), text_color=MUTED, anchor="w", justify="left").pack(fill="x", padx=20, pady=(4, 0))
 
         self.section("Autopilot")
