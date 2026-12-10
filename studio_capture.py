@@ -92,7 +92,7 @@ class _Browser:
         args[1:1] = os.environ.get("CCV_BROWSER_EXTRA_ARGS", "").split()  # testing hook
         flags = 0x08000000 if os.name == "nt" else 0  # no console window
         self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                     creationflags=flags)
+                                     cwd=str(profile), creationflags=flags)
         for _ in range(150):  # the browser writes its DevTools port here when ready
             if port_file.exists():
                 txt = port_file.read_text().split()

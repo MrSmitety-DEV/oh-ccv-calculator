@@ -126,6 +126,7 @@ class App(ctk.CTk):
         self._update_cap_btn()
         if self.hotkey.error:
             self.status.set(self.hotkey.error)
+        threading.Thread(target=updater.clean_old_temp, args=("assets/ccv.ico",), daemon=True).start()
         if self.settings.get("check_updates", True):
             self.after(1500, self.check_updates)
         self.after(8000, self._auto_tick)
