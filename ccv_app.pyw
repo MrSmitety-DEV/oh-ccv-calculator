@@ -109,6 +109,7 @@ class App(ctk.CTk):
         self._bridge = None
         if core.load_rules(self.settings.get("rules_file")) is None:
             core.load_rules()
+        self._keep_rules_in_appdata()
 
         rk, rg = core.ranks(), core.regions()
         self.rank = tk.StringVar(value=self.settings.get("rank") if self.settings.get("rank") in rk else rk[-1])
@@ -128,6 +129,8 @@ class App(ctk.CTk):
         if self.settings.get("check_updates", True):
             self.after(1500, self.check_updates)
         self.after(8000, self._auto_tick)
+        if self.startup_enabled():
+            self.set_startup(True)  # point "start with Windows" at this copy (.exe or script)
 
     def report_callback_exception(self, exc_type, exc, tb):
         """Errors inside button handlers: log + show instead of failing silently."""
@@ -140,6 +143,20 @@ class App(ctk.CTk):
         except Exception:
             pass
         messagebox.showerror(APP_TITLE, f"เกิดข้อผิดพลาด\n{exc_type.__name__}: {exc}\n\n(บันทึกไว้ใน crash.log)")
+
+    def _keep_rules_in_appdata(self):
+        """Copy the rates file into AppData once, so it survives moving to the .exe
+        or to another folder (settings, logins and tokens already live there)."""
+        try:
+            dst = core.user_rules_path()
+            if core.CFG_PATH and core.has_rates() and Path(core.CFG_PATH).resolve() != dst.resolve():
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_text(Path(core.CFG_PATH).read_text(encoding="utf-8"), encoding="utf-8")
+                core.load_rules(dst)
+                self.settings["rules_file"] = str(dst)
+                save_settings(self.settings)
+        except Exception:
+            pass
 
     def _set_icon(self):
         base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets"
