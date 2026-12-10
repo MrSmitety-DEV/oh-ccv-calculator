@@ -10,6 +10,7 @@ import customtkinter as ctk
 
 import ccv_core as core
 import dialogs
+import guide
 import snip
 from theme import BG, CARD, CARD2, F, GREEN, LINE, M, MUTED, PINK, PINK_D, TEAL, TEAL_D, TEXT
 
@@ -342,20 +343,22 @@ class SetupWizard(ctk.CTkToplevel):
         self.h1("เชื่อม Google (Drive + YouTube)",
                 "ทำครั้งเดียว ใช้บัญชี Google ของคุณเอง กดปุ่มทางขวาของแต่ละขั้นเพื่อเปิดหน้านั้นในเบราว์เซอร์")
         o = webbrowser.open
+        g = (lambda key, t: [("ดูภาพ", lambda: guide.show(self, key, t))]) if guide.available() else (lambda key, t: [])
         self.step_box("1", "สร้างโปรเจกต์", "ตั้งชื่ออะไรก็ได้ เช่น OH CCV แล้วกด Create "
-                      "(หลังสร้าง ดูมุมซ้ายบนว่าเลือกโปรเจกต์นี้อยู่)", [("เปิดหน้านี้", lambda: o(LINKS["project"]))])
+                      "(หลังสร้าง ดูมุมซ้ายบนว่าเลือกโปรเจกต์นี้อยู่)",
+                      [("เปิดหน้านี้", lambda: o(LINKS["project"]))] + g("project", "ขั้น 1 · สร้างโปรเจกต์"))
         self.step_box("2", "เปิดใช้ API 3 ตัว", "เปิดทีละปุ่ม แล้วกด Enable ในแต่ละหน้า",
                       [("Drive", lambda: o(LINKS["drive"])), ("YouTube", lambda: o(LINKS["youtube"])),
-                       ("Analytics", lambda: o(LINKS["analytics"]))])
+                       ("Analytics", lambda: o(LINKS["analytics"]))] + g("apis", "ขั้น 2 · เปิดใช้ API"))
         self.step_box("3", "ตั้งค่าหน้าขอสิทธิ์", "กด Get started → ใส่ชื่อแอป (เช่น OH CCV) และอีเมล → "
                       "Audience เลือก External → ใส่อีเมลติดต่อ → ติ๊กยอมรับ → Create",
-                      [("เปิดหน้านี้", lambda: o(LINKS["branding"]))])
+                      [("เปิดหน้านี้", lambda: o(LINKS["branding"]))] + g("consent", "ขั้น 3 · หน้าขอสิทธิ์"))
         self.step_box("4", "เพิ่มตัวเองเป็น Test user", "หัวข้อ Test users → Add users → ใส่อีเมลบัญชีที่เป็นเจ้าของช่อง → Save "
                       "(ถ้าอยากไม่ต้องล็อกอินใหม่ทุก 7 วัน กด Publish app ที่หน้านี้ได้)",
-                      [("เปิดหน้านี้", lambda: o(LINKS["audience"]))])
+                      [("เปิดหน้านี้", lambda: o(LINKS["audience"]))] + g("testuser", "ขั้น 4 · Test user"))
         self.step_box("5", "สร้าง Client แล้วโหลดไฟล์", "Application type เลือก Desktop app → Create → "
                       "กด Download JSON (ไฟล์จะไปอยู่ในโฟลเดอร์ Downloads)",
-                      [("เปิดหน้านี้", lambda: o(LINKS["client"]))])
+                      [("เปิดหน้านี้", lambda: o(LINKS["client"]))] + g("client", "ขั้น 5 · สร้าง Client"))
         box = self.step_box("6", "ให้โปรแกรมหาไฟล์ แล้วล็อกอิน", "โปรแกรมหาไฟล์ client_secret ใน Downloads ให้เอง "
                             "แล้วกดล็อกอินครั้งเดียวได้ทั้ง Drive และ YouTube (ถ้าขึ้นหน้าเตือน unverified app ให้กด Continue)")
         r = ctk.CTkFrame(box, fg_color="transparent")
