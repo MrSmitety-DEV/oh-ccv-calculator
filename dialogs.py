@@ -336,25 +336,11 @@ class SettingsDialog(_Dialog):
         ctk.CTkLabel(B, text="คั่นด้วยจุลภาค ไม่สนตัวพิมพ์เล็กใหญ่และช่องว่าง (Once Human = oncehuman = #OnceHuman)",
                      font=F(11), text_color=MUTED, anchor="w").pack(fill="x", padx=20, pady=(4, 0))
 
-        self.section("ลิงก์ฟอร์มจาก Discord (ไม่บังคับ)")
-        g = ctk.CTkFrame(B, fg_color="transparent")
-        g.pack(fill="x", padx=20)
-        g.grid_columnconfigure(1, weight=1)
-        self.dc_token = tk.StringVar(value=st.get("discord_bot_token", ""))
-        self.dc_chan = tk.StringVar(value=st.get("discord_channel", ""))
-        for i, (lab, var, show) in enumerate((("Bot token", self.dc_token, "•"), ("Channel ID", self.dc_chan, ""))):
-            ctk.CTkLabel(g, text=lab, font=F(12), text_color=MUTED, width=90, anchor="w").grid(row=i, column=0, sticky="w", pady=3)
-            ctk.CTkEntry(g, textvariable=var, show=show, height=32, corner_radius=3, fg_color=CARD2,
-                         border_color=LINE, font=F(11)).grid(row=i, column=1, sticky="ew", pady=3)
-        r3 = ctk.CTkFrame(B, fg_color="transparent")
-        r3.pack(fill="x", padx=20, pady=(4, 0))
-        self.dc_lbl = ctk.CTkLabel(r3, text="", font=F(11), text_color=MUTED, anchor="w")
-        self.dc_lbl.pack(side="left", fill="x", expand=True)
-        _btn(r3, "บันทึก/ทดสอบ", self._dc_test, width=120, height=32).pack(side="right")
-        link = ctk.CTkLabel(B, text="วิธีตั้งค่า: กด Follow ห้อง announcements ไปที่เซิร์ฟเวอร์ของคุณ แล้วเพิ่มบอทของคุณเอง",
-                            font=F(11, "bold"), text_color=TEAL, cursor="hand2", anchor="w")
-        link.pack(fill="x", padx=20, pady=(6, 10))
-        link.bind("<Button-1>", lambda e: webbrowser.open(f"https://github.com/{updater.REPO}#discord"))
+        self.section("Discord (ลิงก์ฟอร์มจากประกาศ)")
+        import discord_link
+        import feedui
+        feedui.DiscordLogin(B, self.app, discord_link.find_youtube_form,
+                            "ลิงก์ YouTube Stream Form").pack(fill="x", padx=20, pady=(0, 10))
         self._refresh_yt()
 
     def _refresh_yt(self):
@@ -406,26 +392,6 @@ class SettingsDialog(_Dialog):
         if not ok:
             self.startup.set(False)
             messagebox.showwarning("Startup", "ตั้งให้เปิดพร้อม Windows ไม่ได้", parent=self)
-
-    def _dc_test(self):
-        import discord_link
-        tok, ch = self.dc_token.get().strip(), self.dc_chan.get().strip()
-        self.app.settings.update(discord_bot_token=tok, discord_channel=ch)
-        self.app.remember()
-        if not tok or not ch:
-            self.dc_lbl.configure(text="บันทึกแล้ว (ว่างไว้ = ไม่ใช้)", text_color=MUTED)
-            return
-        self.dc_lbl.configure(text="กำลังอ่านห้อง…", text_color=MUTED)
-
-        def work():
-            try:
-                link, ts = discord_link.fetch_from_channel(tok, ch)
-                txt = f"เจอลิงก์ล่าสุด: {link}" if link else "อ่านห้องได้ แต่ยังไม่เจอลิงก์ YouTube Stream Form"
-                self.after(0, lambda: self.dc_lbl.configure(text=txt, text_color=TEAL if link else MUTED))
-            except Exception as e:
-                msg = str(e)
-                self.after(0, lambda: self.dc_lbl.configure(text=msg[:90], text_color=PINK))
-        threading.Thread(target=work, daemon=True).start()
 
     # hotkey recording
     def _record(self):
@@ -687,11 +653,12 @@ class FormDialog(_Dialog):
 
     def _from_discord(self):
         import discord_link
-        tok, ch = self.app.settings.get("discord_bot_token"), self.app.settings.get("discord_channel")
-        if tok and ch:
+        import formfeed
+        st = self.app.settings
+        if st.get("feed_token") or (st.get("discord_bot_token") and st.get("discord_channel")):
             def work():
                 try:
-                    link, _ = discord_link.fetch_from_channel(tok, ch)
+                    link, _ = formfeed.latest(st, discord_link.find_youtube_form)
                     self.after(0, lambda: self.url.set(link) if link else messagebox.showinfo(
                         "Discord", "ยังไม่เจอลิงก์ YouTube Stream Form ในห้องนี้", parent=self))
                 except Exception as e:

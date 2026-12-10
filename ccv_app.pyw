@@ -666,13 +666,12 @@ class App(ctk.CTk):
                         except Exception:
                             pass
                 form_link = None
-                tok, ch = self.settings.get("discord_bot_token"), self.settings.get("discord_channel")
-                if tok and ch:
-                    try:
-                        import discord_link
-                        form_link, _ = discord_link.fetch_from_channel(tok, ch)
-                    except Exception:
-                        pass
+                try:
+                    import discord_link
+                    import formfeed
+                    form_link, _ = formfeed.latest(self.settings, discord_link.find_youtube_form)
+                except Exception:
+                    pass
                 self.after(0, lambda: self._autopilot_apply(lives, stats, names, shots, ocr, form_link, auto, on_done, other))
             except Exception as ex:
                 msg = str(ex)

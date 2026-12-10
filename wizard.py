@@ -498,10 +498,12 @@ class SetupWizard(ctk.CTkToplevel):
         self.para("Discord username ดูได้จาก: กดรูปตัวเองล่างซ้ายใน Discord แล้วกดไอคอนก๊อปข้างชื่อ (ไม่มี # และช่องว่าง)")
         self.para("")
         self.para("ลิงก์ฟอร์มจาก Discord (ไม่บังคับ)", TEXT, 13)
-        self.para("ถ้าอยากให้โปรแกรมดึงลิงก์ฟอร์มประจำเดือนเอง ต้อง Follow ห้อง announcements ไปที่เซิร์ฟเวอร์ของคุณ "
-                  "แล้วสร้างบอทของคุณเอง ทำทีหลังได้ที่ ตั้งค่า → ลิงก์ฟอร์มจาก Discord (ถ้าไม่ทำ ใช้วิธีวางข้อความประกาศแทนได้)")
-        _btn(self.page, "วิธีตั้งค่าบอท Discord", lambda: webbrowser.open(
-            "https://github.com/MrSmitety-DEV/oh-ccv-calculator#discord"), "link", width=200).pack(anchor="w", padx=14, pady=4)
+        self.para("ล็อกอินด้วยบัญชี Discord ที่อยู่ในเซิร์ฟเวอร์ครีเอเตอร์ไทย ครั้งเดียว แล้วโปรแกรมจะดึงลิงก์ฟอร์มจากประกาศให้เอง "
+                  "(ไม่ล็อกอินก็ได้ ใช้วิธีวางข้อความประกาศแทน)")
+        import discord_link
+        import feedui
+        feedui.DiscordLogin(self.page, self.app, discord_link.find_youtube_form,
+                            "ลิงก์ YouTube Stream Form").pack(fill="x", padx=14, pady=(6, 0))
 
     def leave_6(self):
         import formfill
