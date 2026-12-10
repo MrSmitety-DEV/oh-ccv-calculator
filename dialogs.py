@@ -655,7 +655,7 @@ class FormDialog(_Dialog):
         import discord_link
         import formfeed
         st = self.app.settings
-        if st.get("feed_token") or (st.get("discord_bot_token") and st.get("discord_channel")):
+        if st.get("feed_token"):
             def work():
                 try:
                     link, _ = formfeed.latest(st, discord_link.find_youtube_form)
