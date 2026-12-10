@@ -23,14 +23,46 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PORT = 47321
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) oh-ccv-calculator"}
 
-BOOKMARKLET = (
-    "javascript:(()=>{try{var d=window.FB_PUBLIC_LOAD_DATA_;"
-    "if(!d){alert('เปิดหน้า Google Form ก่อน แล้วค่อยกดปุ่มนี้');return}"
-    "var q=(d[1][1]||[]).filter(function(i){return i[4]&&i[4][0]}).map(function(i){"
-    "return[i[1]||'',i[4][0][0],i[3],(i[4][0][1]||[]).map(function(o){return o[0]})]});"
-    f"location.href='http://127.0.0.1:{PORT}/fill?f='+encodeURIComponent(location.href.split('?')[0])"
-    "+'&q='+encodeURIComponent(JSON.stringify(q))}catch(e){alert('CCV: '+e)}})()"
-)
+# Bookmarklet (v2). On a normal form page it hands the questions to the program, which
+# redirects back to a pre-filled link. On an "Edit your response" page (edit2=…) it opens a
+# tiny popup from the program that posts the answers back, then types them into the page.
+_BM_JS = r"""
+(function(){try{
+var d=window.FB_PUBLIC_LOAD_DATA_;
+if(!d){alert('เปิดหน้า Google Form ก่อน แล้วค่อยกดปุ่มนี้');return}
+var q=(d[1][1]||[]).filter(function(i){return i[4]&&i[4][0]}).map(function(i){
+ return[i[1]||'',i[4][0][0],i[3],(i[4][0][1]||[]).map(function(o){return o[0]})]});
+var base='http://127.0.0.1:__PORT__';
+var form=location.href.split('#')[0];
+var qs='f='+encodeURIComponent(form)+'&q='+encodeURIComponent(JSON.stringify(q));
+if(form.indexOf('edit2=')<0){location.href=base+'/fill?'+qs;return}
+function fill(params){
+ var n=0;
+ params.forEach(function(p){
+  var eid=String(p[0]),val=p[1];
+  var box=[].slice.call(document.querySelectorAll('[data-params]')).filter(function(e){
+   return e.getAttribute('data-params').indexOf('[['+eid+',')>=0})[0];
+  if(!box)return;
+  var r=[].slice.call(box.querySelectorAll('[role=radio]')).filter(function(x){return x.getAttribute('data-value')===val})[0];
+  if(r){if(r.getAttribute('aria-checked')!=='true')r.click();n++;return}
+  var t=box.querySelector('textarea,input[type=text],input[type=url],input[type=email],input:not([type])');
+  if(t){
+   var proto=t.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
+   Object.getOwnPropertyDescriptor(proto,'value').set.call(t,val);
+   t.dispatchEvent(new Event('input',{bubbles:true}));
+   t.dispatchEvent(new Event('change',{bubbles:true}));n++}
+ });
+ alert('CCV: กรอกให้แล้ว '+n+' ช่อง ตรวจแล้วกด Submit ได้เลย');
+}
+var w=window.open(base+'/answers?'+qs,'ccvfill','width=420,height=200');
+if(!w){alert('เบราว์เซอร์บล็อกป๊อปอัป อนุญาตป๊อปอัปให้หน้านี้แล้วกดอีกครั้ง');return}
+window.addEventListener('message',function h(ev){
+ if(!ev.data||!ev.data.ccv)return;window.removeEventListener('message',h);
+ if(ev.data.error){alert('CCV: '+ev.data.error);return}fill(ev.data.params)});
+}catch(e){alert('CCV: '+e)}})()
+"""
+BOOKMARKLET = "javascript:" + " ".join(l.strip() for l in _BM_JS.strip().splitlines()).replace(
+    "__PORT__", str(PORT))
 
 PERM_CHOICES = {
     "yes": "Yes ได้รับแล้ว",
@@ -119,9 +151,12 @@ def match(questions, ans):
 
 
 def prefill_url(form_url, params):
+    """Pre-filled link. Keeps edit2=… so an 'Edit your response' link stays in edit mode."""
+    edit = urllib.parse.parse_qs(urllib.parse.urlparse(form_url).query).get("edit2")
     base = re.sub(r"/(viewform|formResponse|edit).*$", "", form_url.split("?")[0])
     base = base.rstrip("/") + "/viewform"
-    return base + "?usp=pp_url&" + urllib.parse.urlencode(params, quote_via=urllib.parse.quote)
+    extra = [("edit2", edit[0])] if edit else [("usp", "pp_url")]
+    return base + "?" + urllib.parse.urlencode(extra + list(params), quote_via=urllib.parse.quote)
 
 
 # ---------------------------------------------------------------- reading a public form
@@ -179,13 +214,17 @@ class Bridge:
                 u = urllib.parse.urlparse(self.path)
                 if u.path == "/ping":
                     return self._page(200, "ok")
-                if u.path != "/fill":
+                if u.path not in ("/fill", "/answers"):
                     return self._page(404, "not found")
                 qs = urllib.parse.parse_qs(u.query)
                 form = (qs.get("f") or [""])[0]
                 if not form.startswith("https://docs.google.com/forms/"):
                     return self._page(400, "ลิงก์ฟอร์มไม่ถูกต้อง")
                 ans = bridge.get_answers()
+                if not ans and u.path == "/answers":
+                    return self._page(200, "<script>window.opener&&window.opener.postMessage({ccv:1,error:"
+                                           "'ยังไม่มีข้อมูลจากโปรแกรม เปิด CCV Calculator แล้วกด กรอกฟอร์ม ก่อน'},"
+                                           "'https://docs.google.com');setTimeout(function(){window.close()},400)</script>")
                 if not ans:
                     return self._page(200, "<h2>ยังไม่มีข้อมูลจากโปรแกรม</h2>"
                                            "<p>เปิด CCV Calculator แล้วกด <b>กรอกฟอร์ม</b> ก่อน จากนั้นกลับมากด bookmark อีกครั้ง</p>")
@@ -194,6 +233,13 @@ class Bridge:
                 except Exception:
                     return self._page(400, "อ่านคำถามในฟอร์มไม่ได้")
                 params, missed = match(questions, ans)
+                if u.path == "/answers":  # edit mode: post answers back to the form tab
+                    bridge.on_filled(len(params), missed)
+                    data = {"ccv": 1, "params": [[k.split(".", 1)[1], v] for k, v in params],
+                            "missed": missed}
+                    return self._page(200, "<p>CCV: ส่งคำตอบให้ฟอร์มแล้ว หน้านี้จะปิดเอง</p><script>"
+                                      f"window.opener&&window.opener.postMessage({json.dumps(data, ensure_ascii=False)},"
+                                      "'https://docs.google.com');setTimeout(function(){window.close()},400)</script>")
                 url = prefill_url(form, params)
                 bridge.on_filled(len(params), missed)
                 self.send_response(302)

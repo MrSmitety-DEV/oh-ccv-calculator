@@ -382,7 +382,7 @@ class FormDialog(_Dialog):
         self.ff, self.app, self.lives, self.region = formfill, app, lives, region
         st = app.settings
 
-        self.section("ลิงก์ Google Form ของรอบนี้")
+        self.section("ลิงก์ Google Form ของรอบนี้ (ส่งไปแล้ว = ใส่ลิงก์ Edit your response)")
         self.url = tk.StringVar(value=app.drive_info.get("form_url", ""))
         ctk.CTkEntry(self, textvariable=self.url, height=36, corner_radius=3, fg_color=CARD2,
                      border_color=LINE, font=F(12),
@@ -498,7 +498,9 @@ class FormDialog(_Dialog):
             "3. Name: CCV กรอกฟอร์ม\n"
             "4. URL: กด Ctrl+V วางโค้ดที่คัดลอกไว้ แล้ว Save\n"
             "5. เปิด Bookmarks bar ไว้ (Ctrl+Shift+B)\n\n"
-            "ใช้ตอนฟอร์มต้องล็อกอิน Google: เปิดฟอร์ม แล้วกด bookmark นี้ ฟอร์มจะถูกกรอกให้ทันที",
+            "ใช้ตอนฟอร์มต้องล็อกอิน Google: เปิดฟอร์ม แล้วกด bookmark นี้ ฟอร์มจะถูกกรอกให้ทันที\n"
+            "หน้าแก้ไขคำตอบ (Edit your response) ก็ใช้ได้ ครั้งแรกเบราว์เซอร์อาจถามเรื่องป๊อปอัป ให้กดอนุญาต\n\n"
+            "ถ้าเคยตั้ง bookmark นี้ไว้แล้ว ให้คลิกขวาที่ bookmark → Edit แล้ววางโค้ดใหม่ทับช่อง URL",
             parent=self)
 
     def _open(self):
