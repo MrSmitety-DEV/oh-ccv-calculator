@@ -140,11 +140,32 @@ _engine = None
 
 
 def get_engine():
+    """OCR engine. Prefers the new `rapidocr` package (works on Python 3.13/3.14);
+    falls back to the older `rapidocr_onnxruntime` (Python <= 3.12)."""
     global _engine
     if _engine is None:
-        from rapidocr_onnxruntime import RapidOCR
-        _engine = RapidOCR()
+        try:
+            import logging
+            from rapidocr import RapidOCR
+            logging.getLogger("RapidOCR").setLevel(logging.ERROR)
+            _engine = ("v3", RapidOCR())
+        except ImportError:
+            from rapidocr_onnxruntime import RapidOCR
+            _engine = ("v1", RapidOCR())
     return _engine
+
+
+def ocr(img):
+    """Run OCR on bytes / ndarray. Returns [(box, text, score), ...]."""
+    kind, eng = get_engine()
+    if kind == "v3":
+        r = eng(img)
+        if r is None or r.txts is None:
+            return []
+        return [(b.tolist() if hasattr(b, "tolist") else b, t, sc)
+                for b, t, sc in zip(r.boxes, r.txts, r.scores)]
+    res, _ = eng(img)
+    return res or []
 
 
 DUR_RE = re.compile(r"\d{1,2}:\d{2}:\d{2}|\d{1,2}:\d{2}")
@@ -176,8 +197,7 @@ def _read_badge(path, your_y, side=None):
     gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
     _, binv = cv2.threshold(gray, 200, 255, cv2.THRESH_BINARY_INV)
     for img in (cv2.cvtColor(binv, cv2.COLOR_GRAY2BGR), crop):
-        res, _ = get_engine()(img)
-        for _b, txt, _c in res or []:
+        for _b, txt, _c in ocr(img):
             m = DUR_RE.search(txt.replace(" ", ""))
             if m and parse_duration(m.group(0)):
                 return parse_duration(m.group(0))
@@ -197,7 +217,7 @@ def parse_screenshot(path):
     """
     try:
         data = Path(path).read_bytes()  # bytes: works with Thai paths on Windows
-        res, _ = get_engine()(data)
+        res = ocr(data)
     except Exception:
         res = None
     items = []

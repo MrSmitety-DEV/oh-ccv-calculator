@@ -84,7 +84,7 @@
 
 ## รันจากโค้ด
 
-ต้องมี Python 3.10 ขึ้นไป
+ต้องมี Python 3.10 ขึ้นไป (รองรับถึง 3.14)
 
 ```bash
 pip install -r requirements.txt

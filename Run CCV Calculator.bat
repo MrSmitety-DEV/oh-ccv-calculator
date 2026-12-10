@@ -20,13 +20,13 @@ if not defined PY (
   exit /b 1
 )
 
-%PY% -c "import rapidocr_onnxruntime, customtkinter, mss, pynput, tkcalendar, googleapiclient, google_auth_oauthlib" >nul 2>nul
+%PY% -c "import rapidocr, onnxruntime, customtkinter, mss, pynput, tkcalendar, googleapiclient, google_auth_oauthlib" >nul 2>nul
 if errorlevel 1 (
   echo กำลังติดตั้งแพ็กเกจที่ต้องใช้ ครั้งแรกใช้เวลา 1-3 นาที...
   echo.
   %PY% -m pip install -r requirements.txt
   if errorlevel 1 goto pipfail
-  %PY% -c "import rapidocr_onnxruntime, customtkinter, mss, pynput, tkcalendar, googleapiclient, google_auth_oauthlib"
+  %PY% -c "import rapidocr, onnxruntime, customtkinter, mss, pynput, tkcalendar, googleapiclient, google_auth_oauthlib"
   if errorlevel 1 goto pipfail
 )
 
