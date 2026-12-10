@@ -118,6 +118,7 @@ class App(ctk.CTk):
         if self.settings.get("folder") and Path(self.settings["folder"]).is_dir():
             self.load_cache()
         self._empty_results()
+        self._update_drive_lbl()
         self.hotkey = snip.HotKey(self, self.settings.get("hotkey", self.DEFAULT_HOTKEY), self.capture)
         self._update_cap_btn()
         if self.hotkey.error:
@@ -195,7 +196,7 @@ class App(ctk.CTk):
 
         # folder card
         fc = card(row)
-        fc.pack(side="left", fill="x", expand=True, padx=(0, 10))
+        fc.pack(side="left", fill="x", expand=True)
         ctk.CTkLabel(fc, text="01  โฟลเดอร์ภาพ", font=F(12, "bold"), text_color=TEAL).pack(anchor="w", padx=16, pady=(12, 4))
         fr = ctk.CTkFrame(fc, fg_color="transparent")
         fr.pack(fill="x", padx=14, pady=(0, 14))
@@ -221,9 +222,6 @@ class App(ctk.CTk):
                       fg_color=CARD2, hover_color=LINE, border_width=1, border_color=LINE,
                       font=F(12), command=lambda: dialogs.SettingsDialog(self)).pack(side="left")
 
-        ctk.CTkButton(row, text="คำนวณ", width=150, height=92, corner_radius=3,
-                      fg_color=TEAL, hover_color=TEAL_D, text_color=BG,
-                      font=F(17, "bold"), command=self.calculate).pack(side="left")
 
         # rules card (own row)
         row2 = ctk.CTkFrame(self, fg_color="transparent")
@@ -327,17 +325,10 @@ class App(ctk.CTk):
         ctk.CTkLabel(top, text="03  ไลฟ์ในรอบนี้", font=F(13, "bold"), text_color=TEAL).pack(side="left")
         self.count_chip = chip(top, "0 ไลฟ์", CARD2, MUTED)
         self.count_chip.pack(side="left", padx=8)
-        self.drive_btn = ctk.CTkButton(top, text="อัปขึ้น Drive", width=110, height=32, corner_radius=3,
-                                       fg_color=CARD2, hover_color=LINE, border_width=1, border_color=LINE,
-                                       font=F(12), command=self.drive_upload)
-        self.drive_btn.pack(side="right")
-        ctk.CTkButton(top, text="กรอกฟอร์ม", width=100, height=32, corner_radius=3,
-                      fg_color=CARD2, hover_color=LINE, border_width=1, border_color=TEAL_D,
-                      text_color=TEAL, font=F(12, "bold"), command=self.open_form).pack(side="right", padx=(0, 8))
         self.cap_btn = ctk.CTkButton(top, text="แคปภาพ", width=150, height=32, corner_radius=3,
                                      fg_color=PINK, hover_color=PINK_D, font=F(12, "bold"),
                                      command=lambda: self.capture(from_button=True))
-        self.cap_btn.pack(side="right", padx=8)
+        self.cap_btn.pack(side="right")
 
         holder = ctk.CTkFrame(tc, fg_color=CARD, corner_radius=0)
         holder.pack(fill="both", expand=True, padx=10)
@@ -373,10 +364,31 @@ class App(ctk.CTk):
         # results card
         res = card(body)
         res.grid(row=0, column=1, sticky="nsew")
-        ctk.CTkLabel(res, text="04  ผลลัพธ์", font=F(13, "bold"), text_color=TEAL).pack(anchor="w", padx=16, pady=(12, 4))
+        rh = ctk.CTkFrame(res, fg_color="transparent")
+        rh.pack(fill="x", padx=16, pady=(12, 4))
+        ctk.CTkLabel(rh, text="04  ผลลัพธ์", font=F(13, "bold"), text_color=TEAL).pack(side="left")
+        ctk.CTkButton(rh, text="คำนวณ", width=110, height=32, corner_radius=3,
+                      fg_color=TEAL, hover_color=TEAL_D, text_color=BG,
+                      font=F(13, "bold"), command=self.calculate).pack(side="right")
+
+        # steps 05 / 06 pinned at the bottom of the results card
+        steps = ctk.CTkFrame(res, fg_color="transparent")
+        steps.pack(side="bottom", fill="x", padx=12, pady=(4, 12))
+        ctk.CTkFrame(steps, height=1, fg_color=LINE).pack(fill="x", pady=(0, 8))
+        self.drive_btn = ctk.CTkButton(steps, text="05  อัปขึ้น Drive", height=36, corner_radius=3,
+                                       fg_color=CARD2, hover_color=LINE, border_width=1, border_color=PINK,
+                                       text_color=TEXT, font=F(12, "bold"), command=self.drive_upload)
+        self.drive_btn.pack(fill="x")
+        self.drive_lbl = ctk.CTkLabel(steps, text="", font=F(10), text_color=MUTED, anchor="w")
+        self.drive_lbl.pack(fill="x", pady=(2, 6))
+        self.form_btn = ctk.CTkButton(steps, text="06  กรอกฟอร์ม", height=36, corner_radius=3,
+                                      fg_color=CARD2, hover_color=LINE, border_width=1, border_color=TEAL_D,
+                                      text_color=TEAL, font=F(12, "bold"), command=self.open_form)
+        self.form_btn.pack(fill="x")
+
         self.res = ctk.CTkScrollableFrame(res, fg_color="transparent",
                                           scrollbar_button_color=LINE)
-        self.res.pack(fill="both", expand=True, padx=6, pady=(0, 10))
+        self.res.pack(fill="both", expand=True, padx=6, pady=(0, 4))
 
     # ------------------------------------------------------------ folder / cache
     def pick_folder(self):
@@ -387,6 +399,7 @@ class App(ctk.CTk):
     def open_folder(self, d):
         self.folder.set(str(d))
         self.records, self.drive_info = [], {}
+        self._update_drive_lbl()
         self.load_cache()
         self.refresh()
         self._empty_results()
@@ -491,6 +504,11 @@ class App(ctk.CTk):
         self._drive = None
         return True
 
+    def _update_drive_lbl(self):
+        link = self.drive_info.get("link")
+        self.drive_lbl.configure(text=("อัปแล้ว • ลิงก์นี้จะใช้ในฟอร์ม" if link else "ยังไม่ได้อัป • ต้องอัปก่อนกรอกฟอร์ม"),
+                                 text_color=TEAL if link else MUTED)
+
     def drive_parent_id(self):
         import gdrive
         return gdrive.parse_folder_id(self.settings.get("drive_parent", ""))
@@ -582,9 +600,10 @@ class App(ctk.CTk):
 
     def _drive_done(self, fid, link, quiet, n=0, removed=0):
         self._busy_drive = False
-        self.drive_btn.configure(state="normal", text="อัปขึ้น Drive")
+        self.drive_btn.configure(state="normal", text="05  อัปขึ้น Drive")
         self.drive_info.update(folder_id=fid, link=link)
         self.save_cache()
+        self._update_drive_lbl()
         self.clipboard_clear()
         self.clipboard_append(link)
         extra = f" • ย้ายภาพที่ไม่อยู่ในชุดไปถังขยะ {removed} ไฟล์" if removed else ""
@@ -595,7 +614,7 @@ class App(ctk.CTk):
 
     def _drive_fail(self, msg, quiet):
         self._busy_drive = False
-        self.drive_btn.configure(state="normal", text="อัปขึ้น Drive")
+        self.drive_btn.configure(state="normal", text="05  อัปขึ้น Drive")
         self.status.set(f"อัปขึ้น Drive ไม่สำเร็จ: {msg}")
         if not quiet:
             messagebox.showerror(APP_TITLE, f"อัปขึ้น Drive ไม่สำเร็จ\n{msg}")
@@ -603,8 +622,18 @@ class App(ctk.CTk):
     # ------------------------------------------------------------ google form
     def open_form(self):
         chosen = self.best_set()
-        if chosen:
-            dialogs.FormDialog(self, chosen, self.region.get(), self.rules()["max_hours"])
+        if not chosen:
+            return
+        if not self.drive_info.get("link"):
+            ans = messagebox.askyesnocancel(APP_TITLE, "ยังไม่ได้อัปภาพขึ้น Drive (ต้องใช้ลิงก์ Drive ในฟอร์ม)\n\n"
+                                                       "Yes = อัปขึ้น Drive ก่อน แล้วเปิดหน้ากรอกฟอร์มให้\n"
+                                                       "No = เปิดหน้ากรอกฟอร์มเลย (ใส่ลิงก์ภาพเอง)")
+            if ans is None:
+                return
+            if ans:
+                self.drive_upload(after=self.open_form)
+                return
+        dialogs.FormDialog(self, chosen, self.region.get(), self.rules()["max_hours"])
 
     def start_bridge(self):
         if self._bridge is None:
@@ -627,6 +656,7 @@ class App(ctk.CTk):
             data = json.loads(self.cache_path().read_text(encoding="utf-8"))
             self.records = data.get("records", [])
             self.drive_info = data.get("drive", {})
+            self._update_drive_lbl()
             self.refresh()
             self.status.set(f"โหลดข้อมูลที่เคยสแกนไว้ {len(self.records)} ไลฟ์ — กด สแกนภาพ ถ้ามีภาพใหม่")
         except Exception:
