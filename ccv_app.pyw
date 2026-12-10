@@ -543,6 +543,16 @@ class App(ctk.CTk):
             if not quiet:
                 messagebox.showwarning(APP_TITLE, "ไม่พบไฟล์ภาพของชุดไลฟ์ที่เลือก")
             return
+        if not quiet and not self.drive_parent_id():
+            ans = messagebox.askyesnocancel(
+                APP_TITLE, "ยังไม่ได้ตั้งโฟลเดอร์ปลายทางใน Drive\n\n"
+                           "Yes = ตั้งโฟลเดอร์ปลายทางก่อน (เปิดหน้าตั้งค่า)\n"
+                           "No = อัปไปไว้ที่ My Drive เลย")
+            if ans is None:
+                return
+            if ans:
+                dialogs.SettingsDialog(self)
+                return
         if not quiet:
             nos = ", ".join(f"#{l['no']}" for l in chosen)
             dest = "โฟลเดอร์ปลายทางที่ตั้งไว้" if self.drive_parent_id() else "My Drive (ยังไม่ได้ตั้งโฟลเดอร์ปลายทาง)"
