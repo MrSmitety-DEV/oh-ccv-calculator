@@ -431,10 +431,17 @@ class App(ctk.CTk):
         """Start a new month: clear the current round from the screen (files on disk stay)."""
         if not messagebox.askyesno(APP_TITLE, "เริ่มเดือนใหม่?\n\n"
                                               "จะล้างตาราง ผลลัพธ์ และลิงก์ Drive / ฟอร์มของรอบที่เปิดอยู่ออกจากหน้าจอ\n"
+                                              "และนับว่ารอบนี้ส่งแล้ว (Autopilot จะไม่กลับมาแก้รอบนี้)\n"
                                               "ภาพและข้อมูลของรอบเก่ายังอยู่ในโฟลเดอร์เดิม (เปิดกลับมาดูได้)\n"
                                               "ค่าที่ตั้งไว้ (Discord, ปุ่มลัด, Drive, เรท) ยังอยู่ครบ"):
             return
         old = Path(self.folder.get()) if self.folder.get() else None
+        if old:
+            per = self.parse_round(old.name)
+            if per:  # you are done with this round: Autopilot must not touch it again
+                done = self.settings.setdefault("autopilot_done", [])
+                if dialogs.round_name(*per) not in done:
+                    done.append(dialogs.round_name(*per))
         if old and old.is_dir() and not self.settings.get("rounds_parent"):
             self.settings["rounds_parent"] = str(old.parent)  # new round goes next to the old one
         self.folder.set("")
@@ -703,8 +710,12 @@ class App(ctk.CTk):
                 s, e = self.last_completed_period()
                 name = dialogs.round_name(s, e)
                 done = self.settings.setdefault("autopilot_done", [])
-                if name not in done:
-                    folder = self.find_round_folder(Path(parent), s, e) or Path(parent) / name
+                existing = self.find_round_folder(Path(parent), s, e) if name not in done else None
+                if existing and self._round_uploaded(existing):
+                    done.append(name)  # you already sent this round yourself
+                    self.remember()
+                elif name not in done:
+                    folder = existing or Path(parent) / name
                     folder.mkdir(parents=True, exist_ok=True)
                     self.open_folder(folder)
 
@@ -714,6 +725,14 @@ class App(ctk.CTk):
                     self.run_autopilot(auto=True, on_done=mark)
         finally:
             self.after(30 * 60 * 1000, self._auto_tick)
+
+    @staticmethod
+    def _round_uploaded(folder):
+        try:
+            data = json.loads((folder / CACHE_NAME).read_text(encoding="utf-8"))
+            return bool(data.get("drive", {}).get("link"))
+        except Exception:
+            return False
 
     def find_round_folder(self, parent, s, e):
         """A folder you already made for this round, whatever you named it
