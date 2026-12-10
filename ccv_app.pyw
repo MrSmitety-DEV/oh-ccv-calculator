@@ -62,8 +62,8 @@ class App(ctk.CTk):
             "dur": "ความยาว", "peak": "Peak", "avg": "Average", "note": "สถานะ"}
     WIDTH = {"use": 44, "no": 36, "file": 170, "vid": 120, "dur": 86,
              "peak": 62, "avg": 72, "note": 150}
-    EDITABLE = {"dur", "peak", "avg"}
-    METHODS = {"ถ่วงตามชั่วโมง": "weighted", "เฉลี่ยรายไลฟ์": "simple"}
+    EDITABLE = {"dur", "peak", "avg", "vid"}
+    METHODS = {"เฉลี่ยรายไลฟ์ (ตามฟอร์ม)": "simple", "ถ่วงตามชั่วโมง": "weighted"}
     DEFAULT_HOTKEY = "<ctrl>+<alt>+c"
 
     def __init__(self):
@@ -79,6 +79,8 @@ class App(ctk.CTk):
         self.drive_info = {}
         self._drive = None
         self._busy_drive = False
+        self.form_answers = None
+        self._bridge = None
         if core.load_rules(self.settings.get("rules_file")) is None:
             core.load_rules()
 
@@ -205,7 +207,7 @@ class App(ctk.CTk):
                           dropdown_fg_color=CARD2, font=F(13))
         self.region_menu.pack(side="left", padx=(0, 10))
         inv = {v: k for k, v in self.METHODS.items()}
-        self.method_lbl = tk.StringVar(value=inv.get(self.settings.get("method", "weighted"), "ถ่วงตามชั่วโมง"))
+        self.method_lbl = tk.StringVar(value=inv.get(self.settings.get("method", "simple"), "เฉลี่ยรายไลฟ์ (ตามฟอร์ม)"))
         ctk.CTkSegmentedButton(rr, values=list(self.METHODS), variable=self.method_lbl,
                                height=38, corner_radius=3, font=F(12),
                                selected_color=TEAL_D, selected_hover_color=TEAL_D,
@@ -291,6 +293,9 @@ class App(ctk.CTk):
                                        fg_color=CARD2, hover_color=LINE, border_width=1, border_color=LINE,
                                        font=F(12), command=self.drive_upload)
         self.drive_btn.pack(side="right")
+        ctk.CTkButton(top, text="กรอกฟอร์ม", width=100, height=32, corner_radius=3,
+                      fg_color=CARD2, hover_color=LINE, border_width=1, border_color=TEAL_D,
+                      text_color=TEAL, font=F(12, "bold"), command=self.open_form).pack(side="right", padx=(0, 8))
         self.cap_btn = ctk.CTkButton(top, text="แคปภาพ", width=150, height=32, corner_radius=3,
                                      fg_color=PINK, hover_color=PINK_D, font=F(12, "bold"),
                                      command=lambda: self.capture(from_button=True))
@@ -454,7 +459,7 @@ class App(ctk.CTk):
             self._drive = gdrive.Drive(cf, SETTINGS.parent / "drive_token.json")
         return self._drive
 
-    def drive_upload(self, quiet=False):
+    def drive_upload(self, quiet=False, after=None):
         folder = Path(self.folder.get()) if self.folder.get() else None
         if not folder or not folder.is_dir():
             messagebox.showwarning(APP_TITLE, "เลือกโฟลเดอร์ของรอบก่อนครับ")
@@ -478,7 +483,7 @@ class App(ctk.CTk):
             try:
                 fid, link = d.upload_folder(folder, folder_id=self.drive_info.get("folder_id"),
                                             share=share, progress=prog)
-                self.after(0, lambda: self._drive_done(fid, link, quiet))
+                self.after(0, lambda: (self._drive_done(fid, link, quiet), after and after()))
             except Exception as e:
                 msg = str(e)
                 self.after(0, lambda: self._drive_fail(msg, quiet))
@@ -487,7 +492,7 @@ class App(ctk.CTk):
     def _drive_done(self, fid, link, quiet):
         self._busy_drive = False
         self.drive_btn.configure(state="normal", text="อัปขึ้น Drive")
-        self.drive_info = {"folder_id": fid, "link": link}
+        self.drive_info.update(folder_id=fid, link=link)
         self.save_cache()
         self.clipboard_clear()
         self.clipboard_append(link)
@@ -502,6 +507,35 @@ class App(ctk.CTk):
         self.status.set(f"อัปขึ้น Drive ไม่สำเร็จ: {msg}")
         if not quiet:
             messagebox.showerror(APP_TITLE, f"อัปขึ้น Drive ไม่สำเร็จ\n{msg}")
+
+    # ------------------------------------------------------------ google form
+    def open_form(self):
+        rules, region = self.rules(), self.region.get()
+        lives = [r for r in self.records if r.get("use", True)
+                 and r.get("duration_h") and r.get("avg") is not None]
+        if len(lives) < rules["min_lives"]:
+            messagebox.showwarning(APP_TITLE, f"ต้องมีไลฟ์ที่มีข้อมูลครบอย่างน้อย {rules['min_lives']} ไลฟ์")
+            return
+        strict, capped = core.best_combos(lives, region, rules, "simple", top=1)
+        best = (strict or capped or [None])[0]
+        if best is None:
+            messagebox.showwarning(APP_TITLE, "ไม่มีชุดไลฟ์ที่เข้าเงื่อนไขขั้นต่ำ")
+            return
+        chosen = sorted(best["lives"], key=lambda l: l["no"])
+        dialogs.FormDialog(self, chosen, region, rules["max_hours"])
+
+    def start_bridge(self):
+        if self._bridge is None:
+            import formfill
+            self._bridge = formfill.Bridge(lambda: self.form_answers,
+                                           lambda n, missed: self.after(0, self.form_filled, n, missed))
+        return self._bridge.start()
+
+    def form_filled(self, n, missed):
+        msg = f"กรอกฟอร์มให้แล้ว {n} ช่อง ตรวจแล้วกด Submit ในเบราว์เซอร์ได้เลย"
+        if missed:
+            msg += "  •  ช่องที่ต้องกรอกเอง: " + ", ".join(m[:40] for m in missed)
+        self.status.set(msg)
 
     def cache_path(self):
         return Path(self.folder.get()) / CACHE_NAME
@@ -525,7 +559,7 @@ class App(ctk.CTk):
             self.status.set(f"บันทึกข้อมูลไม่ได้: {e}")
 
     def method(self):
-        return self.METHODS.get(self.method_lbl.get(), "weighted")
+        return self.METHODS.get(self.method_lbl.get(), "simple")
 
     def remember(self):
         self.settings.update(folder=self.folder.get(), region=self.region.get(),
@@ -642,7 +676,7 @@ class App(ctk.CTk):
         e.insert(0, self.tree.set(row, col))
         e.select_range(0, "end")
         e.focus()
-        key = {"dur": "duration_h", "peak": "peak", "avg": "avg"}[col]
+        key = {"dur": "duration_h", "peak": "peak", "avg": "avg", "vid": "video_id"}[col]
 
         def commit(_=None):
             val = e.get().strip()
@@ -651,6 +685,10 @@ class App(ctk.CTk):
             try:
                 if val == "":
                     r[key] = None
+                elif col == "vid":
+                    import re as _re
+                    m = _re.search(r"(?:v=|/live/|youtu\.be/|/video/)([A-Za-z0-9_-]{11})", val)
+                    r[key] = m.group(1) if m else val
                 elif col == "dur":
                     hrs = core.parse_duration(val)
                     r[key] = hrs if hrs is not None else float(val)

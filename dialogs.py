@@ -328,3 +328,180 @@ class UpdateDialog(_Dialog):
                 self.after(0, lambda: (messagebox.showerror("อัปเดตไม่สำเร็จ", str(e), parent=self),
                                        self.go.configure(state="normal", text="อัปเดตเลย")))
         threading.Thread(target=work, daemon=True).start()
+
+
+# ---------------------------------------------------------------- google form
+class FormDialog(_Dialog):
+    """Preset + values for the monthly YouTube stream submission form."""
+
+    def __init__(self, app, lives, region, max_hours):
+        super().__init__(app, "กรอก Google Form", "620x760")
+        import formfill
+        self.ff, self.app, self.lives, self.region = formfill, app, lives, region
+        st = app.settings
+
+        self.section("ลิงก์ Google Form ของรอบนี้")
+        self.url = tk.StringVar(value=app.drive_info.get("form_url", ""))
+        ctk.CTkEntry(self, textvariable=self.url, height=36, corner_radius=3, fg_color=CARD2,
+                     border_color=LINE, font=F(12),
+                     placeholder_text="https://docs.google.com/forms/d/e/…/viewform").pack(fill="x", padx=20)
+
+        self.section("Preset (จำไว้ใช้ทุกรอบ)")
+        g = ctk.CTkFrame(self, fg_color="transparent")
+        g.pack(fill="x", padx=20)
+        g.grid_columnconfigure(1, weight=1)
+        self.discord = tk.StringVar(value=st.get("discord", ""))
+        perm_labels = list(formfill.PERM_CHOICES.values())
+        self.perm = tk.StringVar(value=formfill.PERM_CHOICES.get(st.get("perm", "yes"), perm_labels[0]))
+        rows = (("Discord username", ctk.CTkEntry(g, textvariable=self.discord, height=34, corner_radius=3,
+                                                  fg_color=CARD2, border_color=LINE, font=F(12))),
+                ("Perm Items", ctk.CTkOptionMenu(g, variable=self.perm, values=perm_labels, height=34,
+                                                 corner_radius=3, fg_color=CARD2, button_color=CARD2,
+                                                 button_hover_color=LINE, dropdown_fg_color=CARD2, font=F(12))),
+                ("Region", ctk.CTkLabel(g, text=region, font=F(12, "bold"), text_color=TEXT, anchor="w")))
+        for i, (lab, w) in enumerate(rows):
+            ctk.CTkLabel(g, text=lab, font=F(12), text_color=MUTED, anchor="w", width=130).grid(row=i, column=0, sticky="w", pady=3)
+            w.grid(row=i, column=1, sticky="ew", pady=3)
+
+        self.section("ข้อมูลที่จะกรอก (แก้ได้)")
+        nos = ", ".join(f"#{l['no']}" for l in lives)
+        ctk.CTkLabel(self, text=f"ใช้ไลฟ์ {nos}  ({len(lives)} ไลฟ์ ชุดที่ค่าเฉลี่ยสูงสุดตามเงื่อนไข)",
+                     font=F(11), text_color=MUTED, anchor="w").pack(fill="x", padx=20)
+        ans = formfill.build_answers(lives, app.drive_info.get("link", ""), "", region, "yes", max_hours)
+        v = ctk.CTkFrame(self, fg_color="transparent")
+        v.pack(fill="x", padx=20, pady=(6, 0))
+        v.grid_columnconfigure(1, weight=1)
+        self.shots = tk.StringVar(value=ans["screenshots"])
+        self.avg = tk.StringVar(value=ans["avg"])
+        self.dur = tk.StringVar(value=ans["duration"])
+        sr = ctk.CTkFrame(v, fg_color="transparent")
+        ctk.CTkEntry(sr, textvariable=self.shots, height=34, corner_radius=3, fg_color=CARD2,
+                     border_color=LINE, font=F(11), placeholder_text="ยังไม่ได้อัปขึ้น Drive").pack(side="left", fill="x", expand=True)
+        _btn(sr, "อัปขึ้น Drive", self._drive, width=100, height=34).pack(side="left", padx=(6, 0))
+        for i, (lab, w) in enumerate((
+                ("ลิงก์ภาพ (Drive)", sr),
+                ("Average CCV", ctk.CTkEntry(v, textvariable=self.avg, height=34, corner_radius=3, fg_color=CARD2,
+                                             border_color=LINE, font=M(13), width=120)),
+                ("ชั่วโมงรวม", ctk.CTkEntry(v, textvariable=self.dur, height=34, corner_radius=3, fg_color=CARD2,
+                                            border_color=LINE, font=M(13), width=120)))):
+            ctk.CTkLabel(v, text=lab, font=F(12), text_color=MUTED, anchor="w", width=130).grid(row=i, column=0, sticky="w", pady=3)
+            w.grid(row=i, column=1, sticky="ew" if i == 0 else "w", pady=3)
+        ctk.CTkLabel(self, text="ลิงก์ไลฟ์ (บรรทัดละ 1 ลิงก์)", font=F(12), text_color=MUTED,
+                     anchor="w").pack(fill="x", padx=20, pady=(8, 2))
+        self.links = ctk.CTkTextbox(self, height=110, fg_color=CARD2, border_color=LINE, border_width=1,
+                                    corner_radius=3, font=M(11, "normal"))
+        self.links.pack(fill="x", padx=20)
+        self.links.insert("1.0", ans["links"])
+        self.check = ctk.CTkLabel(self, text="กำลังตรวจลิงก์ YouTube…", font=F(11), text_color=MUTED, anchor="w")
+        self.check.pack(fill="x", padx=20, pady=(4, 0))
+
+        foot = ctk.CTkFrame(self, fg_color="transparent")
+        foot.pack(fill="x", padx=20, pady=18, side="bottom")
+        self.go = _btn(foot, "เปิดฟอร์มและกรอกให้", self._open, "teal", width=200)
+        self.go.pack(side="right")
+        _btn(foot, "ตั้ง Bookmark (ครั้งแรก)", self._bookmark_help, width=170).pack(side="left")
+        ctk.CTkLabel(self, text="โปรแกรมกรอกให้ครบ แล้วคุณตรวจและกด Submit ในฟอร์มเอง",
+                     font=F(11), text_color=MUTED).pack(side="bottom", anchor="e", padx=20)
+        threading.Thread(target=self._verify_ids, daemon=True).start()
+
+    def _verify_ids(self):
+        bad, fixed = [], []
+        for l in self.lives:
+            vid = l.get("video_id") or ""
+            new, ok = self.ff.resolve_video_id(vid)
+            if ok and new != vid:
+                l["video_id"] = new
+                fixed.append(f"#{l['no']}")
+            if not ok:
+                bad.append(f"#{l['no']}")
+
+        def ui():
+            if not self.winfo_exists():
+                return
+            self.links.delete("1.0", "end")
+            self.links.insert("1.0", "\n".join(f"https://www.youtube.com/watch?v={l['video_id']}"
+                                               for l in self.lives if l.get("video_id")))
+            msg = []
+            if fixed:
+                msg.append("แก้ Video ID ที่ OCR อ่านผิดแล้ว: " + ", ".join(fixed))
+                self.app.save_cache()
+                self.app.refresh()
+            if bad:
+                msg.append("ตรวจไม่ผ่าน (ไม่มี ID หรือเปิดไม่ได้): " + ", ".join(bad) + " ใส่ลิงก์เองในกล่องด้านบน")
+            self.check.configure(text="   ".join(msg) or f"ลิงก์ YouTube ถูกต้องครบ {len(self.lives)} ลิงก์",
+                                 text_color=PINK if bad else TEAL)
+        self.after(0, ui)
+
+    def _drive(self):
+        def done():
+            if self.winfo_exists():
+                self.shots.set(self.app.drive_info.get("link", ""))
+        self.app.drive_upload(quiet=True, after=done)
+
+    def answers(self):
+        perm_key = next(k for k, v in self.ff.PERM_CHOICES.items() if v == self.perm.get())
+        return {"discord": self.discord.get().strip(), "region": self.region,
+                "screenshots": self.shots.get().strip(), "avg": self.avg.get().strip(),
+                "links": self.links.get("1.0", "end").strip(), "duration": self.dur.get().strip(),
+                "perm": perm_key}
+
+    def _bookmark_help(self):
+        self.clipboard_clear()
+        self.clipboard_append(self.ff.BOOKMARKLET)
+        messagebox.showinfo(
+            "ตั้ง Bookmark (ทำครั้งเดียว)",
+            "คัดลอกโค้ด bookmark ไว้ในคลิปบอร์ดแล้ว\n\n"
+            "1. ในเบราว์เซอร์ กด Ctrl+Shift+O (หน้าจัดการ Bookmark)\n"
+            "2. กด ⋮ → Add new bookmark\n"
+            "3. Name: CCV กรอกฟอร์ม\n"
+            "4. URL: กด Ctrl+V วางโค้ดที่คัดลอกไว้ แล้ว Save\n"
+            "5. เปิด Bookmarks bar ไว้ (Ctrl+Shift+B)\n\n"
+            "ใช้ตอนฟอร์มต้องล็อกอิน Google: เปิดฟอร์ม แล้วกด bookmark นี้ ฟอร์มจะถูกกรอกให้ทันที",
+            parent=self)
+
+    def _open(self):
+        url = self.url.get().strip()
+        if not url.startswith("https://docs.google.com/forms/") and not url.startswith("https://forms.gle/"):
+            messagebox.showwarning("Google Form", "ใส่ลิงก์ Google Form ก่อนครับ", parent=self)
+            return
+        ans = self.answers()
+        if not ans["discord"]:
+            messagebox.showwarning("Google Form", "ใส่ Discord username ก่อนครับ", parent=self)
+            return
+        perm_key = ans["perm"]
+        self.app.settings.update(discord=ans["discord"], perm=perm_key)
+        self.app.drive_info["form_url"] = url
+        self.app.save_cache()
+        self.app.remember()
+        self.app.form_answers = ans
+        self.go.configure(state="disabled", text="กำลังเปิดฟอร์ม…")
+
+        def work():
+            real = url
+            if "forms.gle" in url:  # follow the short link
+                try:
+                    import urllib.request
+                    with urllib.request.urlopen(urllib.request.Request(url, headers=self.ff.UA), timeout=10) as r:
+                        real = r.geturl()
+                except Exception:
+                    pass
+            qs = self.ff.fetch_questions(real)
+            self.after(0, lambda: self._opened(real, qs, ans))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _opened(self, url, qs, ans):
+        self.go.configure(state="normal", text="เปิดฟอร์มและกรอกให้")
+        if qs:  # public form: fill straight away
+            params, missed = self.ff.match(qs, ans)
+            webbrowser.open(self.ff.prefill_url(url, params))
+            self.app.form_filled(len(params), missed)
+            return
+        if not self.app.start_bridge():
+            messagebox.showerror("Google Form", f"เปิดพอร์ต {self.ff.PORT} ไม่ได้ (มีโปรแกรมอื่นใช้อยู่)", parent=self)
+            return
+        webbrowser.open(url)
+        messagebox.showinfo("Google Form",
+                            "ฟอร์มนี้ต้องล็อกอิน Google โปรแกรมเลยอ่านคำถามเองไม่ได้\n\n"
+                            "ในหน้าฟอร์มที่เปิดขึ้นมา กด bookmark  “CCV กรอกฟอร์ม”\n"
+                            "ฟอร์มจะโหลดใหม่พร้อมคำตอบครบ ตรวจแล้วกด Submit ได้เลย\n\n"
+                            "(ถ้ายังไม่มี bookmark กดปุ่ม ตั้ง Bookmark (ครั้งแรก) ก่อน)", parent=self)
