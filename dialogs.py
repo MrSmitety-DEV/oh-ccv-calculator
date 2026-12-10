@@ -324,7 +324,7 @@ class SettingsDialog(_Dialog):
         self.section("กรองเฉพาะเกม")
         self.gf = tk.BooleanVar(value=st.get("game_filter", True))
         self.gk = tk.StringVar(value=st.get("game_keywords", core.DEFAULT_GAME_KEYWORDS))
-        ctk.CTkSwitch(B, text="ไลฟ์ที่ชื่อ / คำอธิบาย / แท็ก ไม่มีชื่อเกม จะไม่ถูกติ๊กและไม่แคปภาพ",
+        ctk.CTkSwitch(B, text="ใช้เฉพาะไลฟ์ของเกมนี้ (เช็คจาก Game title ก่อน ถ้าไม่ได้ตั้งค่อยดูชื่อ/คำอธิบาย/แท็ก)",
                       variable=self.gf, font=F(12), progress_color=TEAL_D,
                       command=self._save_game).pack(anchor="w", padx=20)
         gr = ctk.CTkFrame(B, fg_color="transparent")

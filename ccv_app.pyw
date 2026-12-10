@@ -638,8 +638,15 @@ class App(ctk.CTk):
                 stats = y.concurrent([l["video_id"] for l in lives], s)
                 names = {l["video_id"]: f"live_{l['video_id']}.png" for l in lives}
                 kw = self.settings.get("game_keywords", core.DEFAULT_GAME_KEYWORDS)
-                other = {l["video_id"] for l in lives if self.settings.get("game_filter", True)
-                         and core.game_match(l.get("text", ""), kw) is False}
+                other = set()
+                if self.settings.get("game_filter", True):
+                    say("เช็ค Game title ของไลฟ์…")
+                    games = core.yt_game_titles([l["video_id"] for l in lives])
+                    for l in lives:
+                        g, read = games.get(l["video_id"], (None, False))
+                        l["game"] = g
+                        if core.judge_game(g, read, l.get("text", ""), kw) is False:
+                            other.add(l["video_id"])
                 # lives of other games: no screenshot, and they come in unticked
                 todo = [v for v in names if v not in other and not (folder / names[v]).exists()]
                 shots = {}
@@ -699,7 +706,8 @@ class App(ctk.CTk):
             if r["avg"] is None:
                 note = "API ยังไม่มีตัวเลข (ลองใหม่ภายหลัง)"
             if vid in other:
-                note = "ไม่ใช่ Once Human? ไม่ได้แคปภาพ — คลิก ✓ ถ้าจะใช้"
+                note = (f"Game title: {l['game']} — " if l.get("game") else "") + \
+                    "ไม่ใช่ Once Human? ไม่ได้แคปภาพ — คลิก ✓ ถ้าจะใช้"
             r["note"] = note
         if form_link and not self.drive_info.get("form_url"):
             self.drive_info["form_url"] = form_link
