@@ -280,6 +280,8 @@ def parse_screenshot(path):
                               ("Average", "avg")) if out[k] is None]
     if missing:
         out["note"] = "อ่านไม่ได้: " + ", ".join(missing)
+    elif not out["video_id"]:
+        out["note"] = "ไม่พบ Video ID (แคปให้ครอบแถบ URL หรือดับเบิลคลิกใส่เอง)"
     return out
 
 

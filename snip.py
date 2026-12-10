@@ -53,7 +53,7 @@ class SnipOverlay:
         self._dim = ImageTk.PhotoImage(ImageEnhance.Brightness(view).enhance(0.45))
         self.view = view
         self.cv.create_image(0, 0, image=self._dim, anchor="nw")
-        self.cv.create_text(cw // 2, 40, text="ลากเพื่อเลือกพื้นที่  •  Esc = ยกเลิก",
+        self.cv.create_text(cw // 2, 40, text="ลากให้ครอบ แถบ URL + รูปปกไลฟ์ + กล่อง Concurrent viewers  •  Esc = ยกเลิก",
                             fill="white", font=("Tahoma", 16, "bold"))
         self.start = None
         self.rect = self.lit = None
