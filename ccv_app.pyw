@@ -55,6 +55,21 @@ IMG_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 from theme import *  # noqa: E402,F401,F403
 
 
+def today_pt():
+    try:
+        from zoneinfo import ZoneInfo
+        import datetime as _dt
+        return _dt.datetime.now(ZoneInfo("America/Los_Angeles")).date()
+    except Exception:
+        import datetime as _dt
+        return _dt.date.today()
+
+
+def in_submit_window(end, days=6):
+    """ฟอร์มของรอบเปิดไม่กี่วันหลังรอบจบ (11-15 เวลา PT) — ไม่ย้อนไปทำรอบเก่า"""
+    return 0 < (today_pt() - end).days <= days
+
+
 def load_settings():
     try:
         return json.loads(SETTINGS.read_text(encoding="utf-8"))
@@ -767,7 +782,7 @@ class App(ctk.CTk):
                 if existing and self._round_uploaded(existing):
                     done.append(name)  # you already sent this round yourself
                     self.remember()
-                elif name not in done:
+                elif name not in done and in_submit_window(e):
                     folder = existing or Path(parent) / name
                     folder.mkdir(parents=True, exist_ok=True)
                     self.open_folder(folder)
@@ -1480,16 +1495,12 @@ def run_check():
         log("autopilot is off → exit")
         return False
     checkloop.schedule_next(CHECK_TASK, __file__)
+    if not st.get("rounds_parent"):
+        log("no rounds folder set yet → exit")
+        return False
     s, e = App.last_completed_period()
     name = dialogs.round_name(s, e)
-    try:
-        from zoneinfo import ZoneInfo
-        import datetime as _dt
-        today = _dt.datetime.now(ZoneInfo("America/Los_Angeles")).date()
-    except Exception:
-        import datetime as _dt
-        today = _dt.date.today()
-    if name in st.get("autopilot_done", []) or (today - e).days > 6:
+    if name in st.get("autopilot_done", []) or not in_submit_window(e):
         log(f"{name} done or outside the submission days → exit, next check in {checkloop.EVERY_HOURS} h")
         return False
     state, link = checkloop.wait_for_alert(st, discord_link.find_youtube_form, log=log)
