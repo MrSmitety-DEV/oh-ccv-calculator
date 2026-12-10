@@ -696,12 +696,15 @@ class App(ctk.CTk):
     def _auto_tick(self):
         """Every 30 min: when a round has just ended, do it on its own."""
         try:
-            if self.settings.get("autopilot") and self.settings.get("rounds_parent") and not self._auto_busy:
+            parent = self.settings.get("rounds_parent")
+            if not parent and self.folder.get():
+                parent = str(Path(self.folder.get()).parent)  # next to the round you have open
+            if self.settings.get("autopilot") and parent and not self._auto_busy:
                 s, e = self.last_completed_period()
                 name = dialogs.round_name(s, e)
                 done = self.settings.setdefault("autopilot_done", [])
                 if name not in done:
-                    folder = Path(self.settings["rounds_parent"]) / name
+                    folder = self.find_round_folder(Path(parent), s, e) or Path(parent) / name
                     folder.mkdir(parents=True, exist_ok=True)
                     self.open_folder(folder)
 
@@ -711,6 +714,17 @@ class App(ctk.CTk):
                     self.run_autopilot(auto=True, on_done=mark)
         finally:
             self.after(30 * 60 * 1000, self._auto_tick)
+
+    def find_round_folder(self, parent, s, e):
+        """A folder you already made for this round, whatever you named it
+        (e.g. '11 Nov - 10 Dec' as well as '11 Nov 2026 - 10 Dec 2026')."""
+        try:
+            for p in sorted(parent.iterdir()):
+                if p.is_dir() and self.parse_round(p.name, e) == (s, e):
+                    return p
+        except OSError:
+            pass
+        return None
 
     def mark_current_period_done(self):
         """When autopilot is switched on, don't redo the round that already ended."""
