@@ -477,8 +477,7 @@ class App(ctk.CTk):
         def work():
             try:
                 fid, link = d.upload_folder(folder, folder_id=self.drive_info.get("folder_id"),
-                                            share=share, progress=prog,
-                                            extra_files=("ccv_result.txt",))
+                                            share=share, progress=prog)
                 self.after(0, lambda: self._drive_done(fid, link, quiet))
             except Exception as e:
                 msg = str(e)
@@ -728,6 +727,7 @@ class App(ctk.CTk):
             results = capped
 
         if results:
+            self._write_summary(results[0], region, rules, method, bool(strict))
             self._kpis(results[0], rules)
             for rank, r in enumerate(results, 1):
                 self._result_card(rank, r, lives, region, rules, method)
@@ -769,6 +769,21 @@ class App(ctk.CTk):
         ctk.CTkLabel(self.res, text="ผ่านแค่แพลตฟอร์มเดียวก็สมัครได้ / รีวิวแรงค์ทุกเดือน วันที่ 25 ถึง 5 ของเดือนถัดไป",
                      font=F(11), text_color=MUTED, anchor="w", justify="left",
                      wraplength=440).pack(fill="x", padx=8, pady=(8, 0))
+
+    def _write_summary(self, r, region, rules, method, ok):
+        """Save the best set as ccv_result.txt in the round folder (kept local, not uploaded)."""
+        try:
+            lines = [f"OH CCV Calculator {updater.APP_VERSION}",
+                     f"Rank {self.rank.get()} / Region {region} / ACV แบบ{'ถ่วงตามชั่วโมง' if method == 'weighted' else 'เฉลี่ยรายไลฟ์'}",
+                     "ผ่านกฎครบ" if ok else f"ไม่มีชุดที่ผ่านกฎครบ (คิดแค่ {rules['max_hours']:g} ชม.)", "",
+                     f"ชุดที่แนะนำ: {len(r['lives'])} ไลฟ์ รวม {core.fmt_hours(r['hours'])} ชม. ACV {r['acv']:.1f}"]
+            for l in sorted(r["lives"], key=lambda l: l["no"]):
+                lines.append(f"  #{l['no']}  {core.fmt_hours(l['duration_h'])}  Peak {l.get('peak') or '-'}  "
+                             f"Avg {l['avg']}  {' + '.join(l.get('files', []))}")
+            lines += ["", f"เรท {r['rate']:g}/ชม. x {r['paid_hours']:.2f} = {r['pay']:.2f}  + Crystgin {r['crystgin']:,}"]
+            (Path(self.folder.get()) / "ccv_result.txt").write_text("\n".join(lines), encoding="utf-8")
+        except Exception:
+            pass
 
     def _status_banner(self, title, sub, color):
         b = ctk.CTkFrame(self.res, fg_color="transparent")
