@@ -46,6 +46,8 @@ import snip  # noqa: E402
 import updater  # noqa: E402
 
 APP_TITLE = "MrSmitety CCV Calculator"
+CHECK_TASK = "OH CCV Calculator - check"
+INSTANCE_PORT = 47341
 SETTINGS = Path(os.environ.get("APPDATA", Path.home())) / "MrSmitetyCCV" / "settings.json"
 CACHE_NAME = "ccv_data.json"  # saved inside the screenshot folder
 IMG_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
@@ -710,6 +712,11 @@ class App(ctk.CTk):
             r["note"] = note
         if form_link and not self.drive_info.get("form_url"):
             self.drive_info["form_url"] = form_link
+        if form_link:
+            handled = self.settings.setdefault("feed_handled", [])
+            if form_link not in handled:
+                handled.append(form_link)
+                del handled[:-24]
         self.save_cache()
         self.refresh()
         self.calculate()
@@ -804,11 +811,23 @@ class App(ctk.CTk):
     RUN_NAME = "OH CCV Calculator"
 
     def _startup_cmd(self):
-        if getattr(sys, "frozen", False):
-            return f'"{sys.executable}" --minimized'
-        pyw = Path(sys.executable).with_name("pythonw.exe")
-        exe = pyw if pyw.exists() else Path(sys.executable)
-        return f'"{exe}" "{Path(__file__).resolve()}" --minimized'
+        import checkloop
+        exe, args = checkloop.launch_cmd(__file__)
+        return f'"{exe}" {args} --check'.replace("  ", " ")
+
+    def startup_value(self):
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.RUN_KEY) as k:
+                return winreg.QueryValueEx(k, self.RUN_NAME)[0]
+        except OSError:
+            return None
+
+    def migrate_startup(self):
+        """Older versions started minimized with Windows; now they start in quiet check mode."""
+        v = self.startup_value() if sys.platform == "win32" else None
+        if v and v != self._startup_cmd():
+            self.set_startup(True)
 
     def startup_enabled(self):
         if sys.platform != "win32":
@@ -834,6 +853,9 @@ class App(ctk.CTk):
                         winreg.DeleteValue(k, self.RUN_NAME)
                     except OSError:
                         pass
+            import checkloop
+            threading.Thread(target=(lambda: checkloop.schedule_next(CHECK_TASK, __file__)) if on else
+                             (lambda: checkloop.unschedule(CHECK_TASK)), daemon=True).start()
             return True
         except OSError:
             return False
@@ -1447,8 +1469,50 @@ class App(ctk.CTk):
         return (best[1], best[2]) if best else None
 
 
+def run_check():
+    """--check: a quiet look for a new form announcement. True when there is work to do
+    (the program then opens and Autopilot runs), else False (the program exits)."""
+    import checkloop
+    import discord_link
+    st = load_settings()
+    log = checkloop.log_to(SETTINGS.parent / "check.log")
+    if not st.get("autopilot"):
+        log("autopilot is off → exit")
+        return False
+    checkloop.schedule_next(CHECK_TASK, __file__)
+    s, e = App.last_completed_period()
+    name = dialogs.round_name(s, e)
+    try:
+        from zoneinfo import ZoneInfo
+        import datetime as _dt
+        today = _dt.datetime.now(ZoneInfo("America/Los_Angeles")).date()
+    except Exception:
+        import datetime as _dt
+        today = _dt.date.today()
+    if name in st.get("autopilot_done", []) or (today - e).days > 6:
+        log(f"{name} done or outside the submission days → exit, next check in {checkloop.EVERY_HOURS} h")
+        return False
+    state, link = checkloop.wait_for_alert(st, discord_link.find_youtube_form, log=log)
+    if state == "none":
+        log(f"no new announcement → exit, next check in {checkloop.EVERY_HOURS} h")
+        return False
+    log(f"{name}: {'new announcement ' + link if link else 'not signed in to Discord, round ended'} → run")
+    return True
+
+
 if __name__ == "__main__":
-    app = App()
-    if "--minimized" in sys.argv:
-        app.after(200, app.iconify)
+    import checkloop
+    if "--check" in sys.argv:
+        if not checkloop.hold_instance(INSTANCE_PORT):
+            sys.exit(0)  # already open: that copy checks by itself
+        if not run_check():
+            sys.exit(0)
+        app = App()  # Autopilot starts by itself a few seconds after opening
+        app.iconify()
+    else:
+        checkloop.hold_instance(INSTANCE_PORT)
+        app = App()
+        if "--minimized" in sys.argv:
+            app.after(200, app.iconify)
+    app.after(3000, app.migrate_startup)
     app.mainloop()

@@ -318,7 +318,7 @@ class SettingsDialog(_Dialog):
                              "(โปรแกรมต้องเปิดอยู่ ถ้าเปิดทีหลัง จะทำงานตอนเปิด)",
                      font=F(11), text_color=MUTED, anchor="w", justify="left").pack(fill="x", padx=48)
         self.startup = tk.BooleanVar(value=self.app.startup_enabled())
-        ctk.CTkSwitch(B, text="เปิดโปรแกรมพร้อม Windows (ย่อไว้ที่ทาสก์บาร์)", variable=self.startup, font=F(12),
+        ctk.CTkSwitch(B, text="เช็คประกาศเองตอนเปิดเครื่อง และทุก 12 ชม. (ไม่มีงาน = ปิดตัวเอง)", variable=self.startup, font=F(12),
                       progress_color=TEAL_D, command=self._save_startup).pack(anchor="w", padx=20, pady=(8, 0))
 
         self.section("กรองเฉพาะเกม")

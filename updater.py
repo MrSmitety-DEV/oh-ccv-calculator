@@ -8,7 +8,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-APP_VERSION = "1.2.4"
+APP_VERSION = "1.2.5"
 REPO = "MrSmitety-DEV/oh-ccv-calculator"
 ASSET_NAME = "OH-CCV-Calculator.exe"
 EXE_NAME = "OH-CCV-Calculator.exe"

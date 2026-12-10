@@ -526,7 +526,7 @@ class SetupWizard(ctk.CTkToplevel):
         ctk.CTkSwitch(self.page, text="Autopilot: ทำงานเองเมื่อจบรอบ (วันที่ 11 เวลา PT)", variable=self.auto,
                       font=F(13), progress_color=TEAL_D).pack(anchor="w", padx=14, pady=4)
         self.para("ดึงไลฟ์ → แคปภาพ → คำนวณ → อัปขึ้น Drive → เด้งแจ้งให้คุณตรวจแล้วกรอกฟอร์ม (กด Submit เอง)")
-        ctk.CTkSwitch(self.page, text="เปิดโปรแกรมพร้อม Windows", variable=self.startup, font=F(13),
+        ctk.CTkSwitch(self.page, text="เช็คประกาศเองตอนเปิดเครื่อง และทุก 12 ชม. (ไม่มีงาน = ปิดตัวเอง)", variable=self.startup, font=F(13),
                       progress_color=TEAL_D).pack(anchor="w", padx=14, pady=(10, 4))
         self.para("แนะนำให้เปิดคู่กับ Autopilot โปรแกรมจะย่อรอไว้ที่ทาสก์บาร์")
 
