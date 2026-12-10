@@ -212,6 +212,12 @@ class SettingsDialog(_Dialog):
         self.body = ctk.CTkScrollableFrame(self, fg_color="transparent", scrollbar_button_color=LINE)
         self.body.pack(fill="both", expand=True)
 
+        wz = ctk.CTkFrame(self.body, fg_color="transparent")
+        wz.pack(fill="x", padx=20, pady=(14, 0))
+        ctk.CTkLabel(wz, text="ตั้งค่าไม่ครบ หรือเพิ่งเริ่มใช้?", font=F(12), text_color=MUTED).pack(side="left")
+        _btn(wz, "เปิดตัวช่วยตั้งค่า", lambda: (self.destroy(), app.open_wizard()), "teal",
+             width=150, height=32).pack(side="right")
+
         # hotkey
         self.section("ปุ่มลัดแคปภาพ")
         hk = ctk.CTkFrame(self.body, fg_color="transparent")

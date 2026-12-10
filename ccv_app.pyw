@@ -129,6 +129,8 @@ class App(ctk.CTk):
         if self.settings.get("check_updates", True):
             self.after(1500, self.check_updates)
         self.after(8000, self._auto_tick)
+        if not self.settings.get("setup_done") and not self.settings.get("folder"):
+            self.after(700, self.open_wizard)  # first run: walk the new user through setup
         if self.startup_enabled():
             self.set_startup(True)  # point "start with Windows" at this copy (.exe or script)
 
@@ -315,6 +317,10 @@ class App(ctk.CTk):
         except Exception:
             pass
         self.settings["rules_file"] = str(core.CFG_PATH)
+        self.reload_rules_ui()
+
+    def reload_rules_ui(self):
+        """Refresh rank / region choices and rule fields after the rates file changed."""
         self.rank_btn.configure(values=core.ranks())
         self.region_menu.configure(values=core.regions())
         if self.rank.get() not in core.ranks():
@@ -443,6 +449,13 @@ class App(ctk.CTk):
             self.open_folder(path)
             self.status.set(f"สร้างโฟลเดอร์รอบใหม่แล้ว: {path.name}  •  กด {snip.pretty(self.hotkey.combo)} เพื่อแคปภาพ")
         dialogs.RoundDialog(self, parent, created, ref_date)
+
+    def open_wizard(self):
+        import wizard
+        if getattr(self, "_wizard", None) is not None and self._wizard.winfo_exists():
+            self._wizard.lift()
+            return
+        self._wizard = wizard.SetupWizard(self)
 
     def reset_round(self):
         """Start a new month: clear the current round from the screen (files on disk stay)."""
@@ -851,6 +864,23 @@ class App(ctk.CTk):
     def drive_parent_id(self):
         import gdrive
         return gdrive.parse_folder_id(self.settings.get("drive_parent", ""))
+
+    def google_login_all(self):
+        """One Google sign-in for Drive + YouTube (used by the setup wizard)."""
+        import gdrive
+        import ytapi
+        from google_auth_oauthlib.flow import InstalledAppFlow
+        cf = self.client_file()
+        if not cf:
+            raise RuntimeError("ยังไม่ได้เลือกไฟล์ client_secret.json")
+        scopes = [gdrive.SCOPE_FULL if self.drive_parent_id() else gdrive.SCOPE_FILE] + ytapi.SCOPES
+        flow = InstalledAppFlow.from_client_secrets_file(str(cf), scopes)
+        creds = flow.run_local_server(port=0, open_browser=True,
+                                      success_message="ล็อกอินสำเร็จ ปิดหน้านี้แล้วกลับไปที่โปรแกรมได้เลย")
+        for name in ("drive_token.json", "yt_token.json"):
+            (SETTINGS.parent / name).write_text(creds.to_json(), encoding="utf-8")
+        self._drive = None
+        self._yt = None
 
     def drive(self):
         full = bool(self.drive_parent_id())

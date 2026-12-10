@@ -168,6 +168,21 @@ class StudioBrowser:
             if b.proc.poll() is None:
                 b.close()
 
+    def check_studio(self):
+        """Open Studio once: 'ok', 'logged_out' or 'not_english' (+ the page language)."""
+        b = self._open()
+        try:
+            p = b.page()
+            p.call("Page.navigate", url=STUDIO)
+            time.sleep(5)
+            if self._logged_out(p):
+                return "logged_out", ""
+            lang = p.js("document.documentElement.lang || ''") or ""
+            p.close()
+            return ("ok" if lang.lower().startswith("en") else "not_english"), lang
+        finally:
+            b.close()
+
     def capture(self, video_ids, out_dir, on_progress=None, names=None):
         """Screenshot the insights page of every video. Returns {video_id: Path or error str}."""
         out_dir = Path(out_dir)

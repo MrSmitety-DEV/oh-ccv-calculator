@@ -137,3 +137,37 @@ class YouTube:
                 d = dict(zip(cols, row))
                 out[d["video"]] = (d.get("averageConcurrentViewers"), d.get("peakConcurrentViewers"))
         return out
+
+
+def api_problem(err):
+    """Turn a Google API error into (thai message, link to fix) when an API is switched off."""
+    msg = str(err)
+    links = {"youtubeanalytics": ("ยังไม่ได้เปิด YouTube Analytics API",
+                                  "https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com"),
+             "youtube.googleapis": ("ยังไม่ได้เปิด YouTube Data API v3",
+                                    "https://console.cloud.google.com/apis/library/youtube.googleapis.com"),
+             "drive.googleapis": ("ยังไม่ได้เปิด Google Drive API",
+                                  "https://console.cloud.google.com/apis/library/drive.googleapis.com")}
+    low = msg.lower()
+    if "has not been used" in low or "disabled" in low or "accessnotconfigured" in low:
+        for key, val in links.items():
+            if key in low:
+                return val
+    return (msg.splitlines()[0][:160], None)
+
+
+def check_youtube(yt):
+    """(channel title, None) or (None, (message, link))."""
+    try:
+        y, a = yt._services()
+        res = y.channels().list(part="snippet", mine=True).execute()
+        items = res.get("items") or []
+        if not items:
+            return None, ("บัญชีนี้ไม่มีช่อง YouTube (ถ้าช่องเป็น Brand Account ให้ล็อกอินใหม่แล้วเลือกช่อง)", None)
+        title = items[0]["snippet"]["title"]
+        today = dt.date.today()
+        a.reports().query(ids="channel==MINE", startDate=(today - dt.timedelta(days=7)).isoformat(),
+                          endDate=today.isoformat(), metrics="views").execute()
+        return title, None
+    except Exception as e:
+        return None, api_problem(e)
