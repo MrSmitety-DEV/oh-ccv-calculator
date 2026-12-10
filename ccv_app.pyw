@@ -92,6 +92,7 @@ class App(ctk.CTk):
         ctk.set_appearance_mode("dark")
         super().__init__(fg_color=BG)
         self.title(APP_TITLE)
+        install_edit_shortcuts(self)
         self._set_icon()
         self.geometry("1360x860")
         self.minsize(1120, 700)
