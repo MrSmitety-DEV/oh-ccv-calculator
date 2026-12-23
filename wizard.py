@@ -529,6 +529,17 @@ class SetupWizard(ctk.CTkToplevel):
         ctk.CTkSwitch(self.page, text="Autopilot: ทำงานเองเมื่อจบรอบ (วันที่ 11 เวลา PT)", variable=self.auto,
                       font=F(13), progress_color=TEAL_D).pack(anchor="w", padx=14, pady=4)
         self.para("ดึงไลฟ์ → แคปภาพ → คำนวณ → อัปขึ้น Drive → เด้งแจ้งให้คุณตรวจแล้วกรอกฟอร์ม (กด Submit เอง)")
+        self.full = tk.BooleanVar(value=self.st.get("autopilot_submit", False))
+
+        def full():
+            if self.full.get():
+                if self.app.ask_full_auto(self):
+                    self.auto.set(True)
+                else:
+                    self.full.set(False)
+        ctk.CTkSwitch(self.page, text="Full Auto: กรอกและกดส่งฟอร์มให้ด้วย ไม่ต้องกด Submit เอง", variable=self.full,
+                      font=F(13), progress_color=PINK, command=full).pack(anchor="w", padx=14, pady=(10, 4))
+        self.para("ส่งต่อเมื่อเช็คครบทุกอย่าง มีเวลา 60 วินาทีให้กดหยุดก่อนส่ง ถ้ามีอะไรไม่ตรงจะไม่ส่งและเด้งบอก")
         ctk.CTkSwitch(self.page, text="เช็คประกาศเองตอนเปิดเครื่อง และทุก 12 ชม. (ไม่มีงาน = ปิดตัวเอง)", variable=self.startup, font=F(13),
                       progress_color=TEAL_D).pack(anchor="w", padx=14, pady=(10, 4))
         self.para("แนะนำให้เปิดคู่กับ Autopilot โปรแกรมจะย่อรอไว้ที่ทาสก์บาร์")
@@ -538,6 +549,7 @@ class SetupWizard(ctk.CTkToplevel):
         if on and not self.st.get("autopilot"):
             self.app.mark_current_period_done()
         self.st["autopilot"] = on
+        self.st["autopilot_submit"] = bool(on and self.full.get())
         self.app.set_startup(self.startup.get())
         self.app.remember()
         self.done[7] = True
@@ -560,7 +572,8 @@ class SetupWizard(ctk.CTkToplevel):
                 ("Google (Drive + YouTube)", "เชื่อมแล้ว" if self._google_ok() else "ยังไม่ครบ", self._google_ok()),
                 ("เบราว์เซอร์ Studio", "พร้อม" if self.done.get(5) else "ยังไม่ได้ตรวจ", bool(self.done.get(5))),
                 ("Discord username", self.st.get("discord") or "ยังไม่ได้ใส่", bool(self.st.get("discord"))),
-                ("Autopilot", "เปิด" if self.st.get("autopilot") else "ปิด", True)]
+                ("Autopilot", ("Full Auto (ส่งฟอร์มให้เลย)" if self.st.get("autopilot_submit") else "เปิด")
+                 if self.st.get("autopilot") else "ปิด", True)]
         for name, val, ok in rows:
             r = ctk.CTkFrame(self.page, fg_color=CARD2, corner_radius=3)
             r.pack(fill="x", padx=14, pady=2)

@@ -20,6 +20,8 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from gform import prefill_url
+
 PORT = 47321
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) oh-ccv-calculator"}
 
@@ -150,13 +152,9 @@ def match(questions, ans):
     return params, missed
 
 
-def prefill_url(form_url, params):
-    """Pre-filled link. Keeps edit2=… so an 'Edit your response' link stays in edit mode."""
-    edit = urllib.parse.parse_qs(urllib.parse.urlparse(form_url).query).get("edit2")
-    base = re.sub(r"/(viewform|formResponse|edit).*$", "", form_url.split("?")[0])
-    base = base.rstrip("/") + "/viewform"
-    extra = [("edit2", edit[0])] if edit else [("usp", "pp_url")]
-    return base + "?" + urllib.parse.urlencode(extra + list(params), quote_via=urllib.parse.quote)
+# Full Auto: questions the right form has
+MUST = [("ลิงก์ภาพ", "screenshot"), ("Average CCV", "average|ccv|acv"), ("ลิงก์ไลฟ์", "link"),
+        ("ชั่วโมงรวม", "duration|hours")]
 
 
 # ---------------------------------------------------------------- reading a public form

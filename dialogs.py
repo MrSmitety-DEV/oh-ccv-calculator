@@ -317,6 +317,12 @@ class SettingsDialog(_Dialog):
         ctk.CTkLabel(B, text="สร้างโฟลเดอร์รอบ → ดึงไลฟ์ → แคปภาพ → คำนวณ → อัปขึ้น Drive → แจ้งเตือนให้กรอกฟอร์ม\n"
                              "(โปรแกรมต้องเปิดอยู่ ถ้าเปิดทีหลัง จะทำงานตอนเปิด)",
                      font=F(11), text_color=MUTED, anchor="w", justify="left").pack(fill="x", padx=48)
+        self.auto_send = tk.BooleanVar(value=st.get("autopilot_submit", False))
+        ctk.CTkSwitch(B, text="Full Auto: กรอกและกดส่งฟอร์มให้ด้วย ไม่ต้องกด Submit เอง", variable=self.auto_send,
+                      font=F(12, "bold"), progress_color=PINK, command=self._save_full).pack(anchor="w", padx=20, pady=(8, 0))
+        ctk.CTkLabel(B, text="ส่งต่อเมื่อเช็คครบ: เป็นฟอร์มของรอบนี้ ทุกไลฟ์มีตัวเลขและภาพ และทุกคำตอบเข้าช่องถูกต้อง\n"
+                             "มีเวลา 60 วินาทีให้กดหยุดก่อนส่ง ถ้ามีอะไรไม่ตรงจะไม่ส่งและเด้งบอก",
+                     font=F(11), text_color=MUTED, anchor="w", justify="left").pack(fill="x", padx=48)
         self.startup = tk.BooleanVar(value=self.app.startup_enabled())
         ctk.CTkSwitch(B, text="เช็คประกาศเองตอนเปิดเครื่อง และทุก 12 ชม. (ไม่มีงาน = ปิดตัวเอง)", variable=self.startup, font=F(12),
                       progress_color=TEAL_D, command=self._save_startup).pack(anchor="w", padx=20, pady=(8, 0))
@@ -378,8 +384,22 @@ class SettingsDialog(_Dialog):
             y.logout()
         self._refresh_yt()
 
+    def _save_full(self):
+        on = self.auto_send.get()
+        if on and not self.app.ask_full_auto(self):
+            self.auto_send.set(False)
+            return
+        self.app.settings["autopilot_submit"] = on
+        if on and not self.auto_run.get():
+            self.auto_run.set(True)
+            return self._save_auto()
+        self.app.remember()
+
     def _save_auto(self):
         self.app.settings["autopilot"] = self.auto_run.get()
+        if not self.auto_run.get():
+            self.auto_send.set(False)
+            self.app.settings["autopilot_submit"] = False
         if self.auto_run.get():
             self.app.mark_current_period_done()
         self.app.remember()
@@ -488,8 +508,9 @@ class SettingsDialog(_Dialog):
                 d.login()
                 self.after(0, self._refresh_drive)
             except Exception as e:
+                msg = str(e)
                 self.after(0, lambda: (self.login_lbl.configure(text="ล็อกอินไม่สำเร็จ"),
-                                       messagebox.showerror("Google Drive", str(e), parent=self)))
+                                       messagebox.showerror("Google Drive", msg, parent=self)))
         threading.Thread(target=work, daemon=True).start()
 
     def _logout(self):
@@ -542,7 +563,8 @@ class UpdateDialog(_Dialog):
                 updater.apply_and_restart(new_dir)
                 self.after(0, self.app.destroy)
             except Exception as e:
-                self.after(0, lambda: (messagebox.showerror("อัปเดตไม่สำเร็จ", str(e), parent=self),
+                msg = str(e)
+                self.after(0, lambda: (messagebox.showerror("อัปเดตไม่สำเร็จ", msg, parent=self),
                                        self.go.configure(state="normal", text="อัปเดตเลย")))
         threading.Thread(target=work, daemon=True).start()
 

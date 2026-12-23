@@ -14,6 +14,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+import gform
+
 STUDIO = "https://studio.youtube.com"
 VIEWPORT = {"width": 1600, "height": 1000}
 BROWSERS = {"brave": "Brave", "chrome": "Chrome", "msedge": "Edge"}
@@ -87,7 +89,7 @@ class _Browser:
         if port_file.exists():
             port_file.unlink()
         args = [str(exe), f"--user-data-dir={profile}", "--remote-debugging-port=0",
-                "--no-first-run", "--no-default-browser-check", "--lang=en-US",
+                "--no-first-run", "--no-default-browser-check", "--lang=en-US", *gform.FLAGS,
                 f"--window-size={VIEWPORT['width']},{VIEWPORT['height'] + 140}", "about:blank"]
         args[1:1] = os.environ.get("CCV_BROWSER_EXTRA_ARGS", "").split()  # testing hook
         flags = 0x08000000 if os.name == "nt" else 0  # no console window
@@ -138,9 +140,10 @@ class _Browser:
 
 # ---------------------------------------------------------------- public API
 class StudioBrowser:
-    def __init__(self, profile_root, prefer="brave"):
+    def __init__(self, profile_root, prefer="brave", wait=0):
         self.root = Path(profile_root)
         self.prefer = prefer if prefer in BROWSERS else "brave"
+        self.wait = wait
 
     def _pick(self):
         for name in [self.prefer] + [b for b in BROWSERS if b != self.prefer]:
@@ -151,7 +154,8 @@ class StudioBrowser:
 
     def _open(self):
         name, exe = self._pick()
-        return _Browser(exe, self.root / name)  # own profile, separate from everyday browsing
+        with gform.my_turn(self.root / name, self.wait):
+            return _Browser(exe, self.root / name)  # own profile, separate from everyday browsing
 
     def login(self, on_status=None):
         """Open Studio and wait until the user closes the browser window."""
@@ -204,6 +208,22 @@ class StudioBrowser:
         finally:
             b.close()
         return result
+
+    def open_form(self, url, make_params, on_status=None, auto=None, wait_login=300):
+        """Fill the Google Form (and send it, see gform.run) with the account signed in here.
+        The window stays open when there is something for you to look at."""
+        b = self._open()
+        keep = False
+        try:
+            p = b.page()
+            p.call("Emulation.clearDeviceMetricsOverride")
+            res = gform.run(p, url, make_params, on_status, wait_login, auto)
+            keep = res["state"] in ("filled", "held", "unknown")
+            p.close()
+            return res
+        finally:
+            if not keep:
+                b.close()
 
     # ------------------------------------------------------------ one video
     _FIND = """(() => {

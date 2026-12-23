@@ -33,6 +33,7 @@ def _fatal(exc_type, exc, tb):
 
 sys.excepthook = _fatal
 import threading
+import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -122,6 +123,8 @@ class App(ctk.CTk):
         self._drive_full = None
         self._yt = None
         self._auto_busy = False
+        self._full = None  # (start, end, folder) while Full Auto works on a round
+        self._told, self._again_at, self.check_mode = None, 0, False
         self.form_answers = None
         self._bridge = None
         if core.load_rules(self.settings.get("rules_file")) is None:
@@ -570,7 +573,8 @@ class App(ctk.CTk):
     def studio(self):
         import studio_capture
         return studio_capture.StudioBrowser(SETTINGS.parent / "browser",
-                                            self.settings.get("studio_browser", "brave"))
+                                            self.settings.get("studio_browser", "brave"),
+                                            wait=20 * 60 if self._auto_busy or self._full else 0)
 
     def studio_login(self):
         def work():
@@ -718,7 +722,7 @@ class App(ctk.CTk):
                 note = shots[vid]
             elif o and o.get("avg") is not None and r["avg"] is not None and o["avg"] != r["avg"]:
                 note = f"ภาพ Avg {o['avg']} ≠ API {r['avg']}"
-                problems.append(f"#{vid}")
+                problems.append(vid)
             if r["avg"] is None:
                 note = "API ยังไม่มีตัวเลข (ลองใหม่ภายหลัง)"
             if vid in other:
@@ -727,7 +731,7 @@ class App(ctk.CTk):
             r["note"] = note
         if form_link and not self.drive_info.get("form_url"):
             self.drive_info["form_url"] = form_link
-        if form_link:
+        if form_link and not self._full:
             handled = self.settings.setdefault("feed_handled", [])
             if form_link not in handled:
                 handled.append(form_link)
@@ -746,6 +750,8 @@ class App(ctk.CTk):
         if problems:
             msg += " • ตัวเลขในภาพไม่ตรงกับ API บางไลฟ์ ตรวจในช่องสถานะ"
         self.status.set(msg)
+        if self._full:
+            return self._full_check(problems)
 
         def finish():
             if on_done:
@@ -757,7 +763,7 @@ class App(ctk.CTk):
                                                "ตรวจผลลัพธ์ แล้วกด 06 กรอกฟอร์ม")
         d = self.drive() if auto else None
         if d is not None and d.logged_in():
-            self.drive_upload(quiet=True, after=finish)
+            self.drive_upload(quiet=True, after=finish, fail=lambda why: (self.status.set(why), finish()))
         else:
             finish()
 
@@ -765,6 +771,8 @@ class App(ctk.CTk):
         self._auto_busy = False
         self.auto_btn.configure(state="normal", text="ดึงไลฟ์อัตโนมัติ")
         self.status.set(f"ดึงไลฟ์อัตโนมัติไม่สำเร็จ: {msg}")
+        if self._full:
+            return self._auto_end("retry", [f"ดึงไลฟ์ไม่สำเร็จ: {msg}"])
         if not auto:
             messagebox.showerror(APP_TITLE, f"ดึงไลฟ์อัตโนมัติไม่สำเร็จ\n{msg}")
 
@@ -774,7 +782,12 @@ class App(ctk.CTk):
             parent = self.settings.get("rounds_parent")
             if not parent and self.folder.get():
                 parent = str(Path(self.folder.get()).parent)  # next to the round you have open
-            if self.settings.get("autopilot") and parent and not self._auto_busy:
+            if self.settings.get("autopilot") and self.settings.get("autopilot_submit"):
+                s, e = self.last_completed_period()
+                if (parent and dialogs.round_name(s, e) not in self.settings.setdefault("autopilot_done", [])
+                        and in_submit_window(e) and time.time() >= self._again_at):
+                    self.full_auto(s, e, Path(parent))
+            elif self.settings.get("autopilot") and parent and not self._auto_busy:
                 s, e = self.last_completed_period()
                 name = dialogs.round_name(s, e)
                 done = self.settings.setdefault("autopilot_done", [])
@@ -793,6 +806,254 @@ class App(ctk.CTk):
                     self.run_autopilot(auto=True, on_done=mark)
         finally:
             self.after(30 * 60 * 1000, self._auto_tick)
+
+    # ------------------------------------------------------------ Full Auto (sends the form too)
+    def ask_full_auto(self, parent):
+        """The question shown before Full Auto is switched on, with what it will answer for you."""
+        import autoui
+        import formfill
+        st = self.settings
+        if not st.get("discord"):
+            messagebox.showinfo("Full Auto", "ใส่ Discord username ก่อนครับ (ตัวช่วยตั้งค่า → ข้อมูลที่ใช้กรอกฟอร์ม)", parent=parent)
+            return False
+        perm = st.get("perm", "yes")
+        return autoui.ask(parent, [f"Discord username: {st['discord']}", f"Region: {self.region.get()}",
+                                   "Perm Items: " + (formfill.PERM_CHOICES["yes"] if perm == "yes" else
+                                                     "No (เลือกเกิน / ไม่เกิน 20 ชม. ให้ตามชั่วโมงไลฟ์จริงของเดือนนั้น)"),
+                                   "ชุดไลฟ์ที่โปรแกรมคำนวณว่าดีที่สุด พร้อมลิงก์ภาพใน Drive"])
+
+    def _note_round(self, **kw):
+        """Write something down in the round's file (None removes it). Safe from any thread."""
+        folder = self._full[2]
+        f = folder / CACHE_NAME
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+        except Exception:
+            data = {"records": [], "drive": {}}
+        for d in (data.setdefault("drive", {}), self.drive_info if self._full_open() else {}):
+            for k, v in kw.items():
+                if v is None:
+                    d.pop(k, None)
+                else:
+                    d[k] = v
+        f.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    def _full_open(self):
+        """The round Full Auto works on is still the one on screen."""
+        return bool(self._full and self._folder_now == self._full[2])
+
+    def _handled(self, link):
+        handled = self.settings.setdefault("feed_handled", [])
+        if link and link not in handled:
+            handled.append(link)
+            del handled[:-24]
+
+    def full_auto(self, s, e, parent):
+        """Form link → lives → pictures → best set → Drive → fill in → check → send. When
+        something isn't ready yet it leaves the round alone and tries again later."""
+        if self._auto_busy or self._full:
+            return
+        name = dialogs.round_name(s, e)
+        folder = self.find_round_folder(parent, s, e) or parent / name
+        self._full, self._folder_now = (s, e, folder), None
+        try:
+            info = json.loads((folder / CACHE_NAME).read_text(encoding="utf-8")).get("drive", {})
+        except Exception:
+            info = {}
+        if info.get("submitted"):
+            self.settings["autopilot_done"].append(name)
+            self.remember()
+            self._full = None
+            return
+        d, y = self.drive(), self.youtube()
+        if not (y and d and d.logged_in() and y.logged_in()):
+            return self._auto_end("held", ["ยังไม่ได้ล็อกอิน Google (Drive และ YouTube) ในหน้าตั้งค่า"])
+        if info.get("form_url"):
+            return self._full_start(info["form_url"])
+        self.status.set("Full Auto: รอประกาศฟอร์มใน Discord…")
+        st = dict(self.settings)
+
+        def work():
+            import discord_link
+            import formfeed
+            found, why = None, "ยังไม่มีประกาศฟอร์มของรอบนี้"
+            try:
+                found, _ = formfeed.latest(st, discord_link.find_youtube_form)
+            except formfeed.NeedLogin:
+                why = "ยังไม่ได้ล็อกอิน Discord โปรแกรมเลยหาลิงก์ฟอร์มเองไม่ได้ (ตั้งค่า → Discord)"
+            except Exception as ex:
+                why = f"เช็คประกาศใน Discord ไม่ได้: {ex}"
+            if found in st.get("feed_handled", []):
+                found = None  # last month's announcement
+            self.after(0, lambda: self._full_start(found) if found else self._auto_end("wait", [why]))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _full_start(self, link):
+        folder = self._full[2]
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as ex:
+            return self._auto_end("retry", [f"สร้างโฟลเดอร์รอบไม่ได้: {ex}"])
+        self.open_folder(folder)
+        self._folder_now = folder
+        self.drive_info["form_url"] = link
+        self.save_cache()
+        self.run_autopilot(auto=True)
+        if not self._auto_busy:
+            self._auto_end("retry", ["เริ่มดึงไลฟ์ไม่ได้"])
+
+    def _full_ok(self):
+        if Path(self.folder.get() or ".") != self._full[2]:
+            self._folder_now = None
+            self._auto_end("retry", ["มีการเปิดรอบอื่นระหว่างที่โปรแกรมทำงาน"])
+            return False
+        return True
+
+    def _full_check(self, mismatched):
+        """Lives are in. Everything there for the form?"""
+        if not self._full_ok():
+            return
+        s, e, folder = self._full
+        early = (today_pt() - e).days <= 3  # YouTube needs a day or two for the newest lives
+        rules = self.rules()
+        used = [r for r in self.records if r.get("use", True)]
+        waiting = [r for r in used if (r.get("duration_h") or 0) >= 1 / 6 and r.get("avg") is None]
+        if waiting:
+            return self._auto_end("wait" if early else "held",
+                                  [f"YouTube ยังไม่มีตัวเลข Average ของ {len(waiting)} ไลฟ์"])
+        stop = []
+        if not self.settings.get("discord"):
+            stop.append("ยังไม่ได้ใส่ Discord username")
+        if not self.settings.get("drive_share", True):
+            stop.append("ปิดการแชร์โฟลเดอร์ Drive ไว้ ทีมงานจะเปิดภาพไม่ได้")
+        chosen = self.best_set(warn=False)
+        if not chosen:
+            stop.append(f"ไม่มีชุดไลฟ์ที่เข้าเงื่อนไข (อย่างน้อย {rules['min_lives']} ไลฟ์ และ {rules['min_hours']:g} ชม.)")
+        for l in chosen or []:
+            if l.get("video_id") in mismatched:
+                stop.append(f"ไลฟ์ #{l['no']} ตัวเลขในภาพไม่ตรงกับ YouTube")
+        if stop:
+            return self._auto_end("held", stop)
+        bare = [f"#{l['no']}" for l in chosen if not any((folder / f).exists() for f in l.get("files", []))]
+        if bare:
+            return self._auto_end("retry" if early else "held", [f"ยังแคปภาพไลฟ์ {', '.join(bare)} ไม่ได้ "
+                                  "(เช็คว่าเบราว์เซอร์ของโปรแกรมล็อกอิน YouTube Studio อยู่ และเป็นภาษาอังกฤษ)"])
+        self.drive_upload(quiet=True, after=self._full_form,
+                          fail=lambda why: self._auto_end("retry", [f"อัปขึ้น Drive ไม่สำเร็จ: {why}"]))
+
+    def _full_form(self):
+        import autoui
+        import formfill
+        if not self._full_ok():
+            return
+        s, e, folder = self._full
+        name = dialogs.round_name(s, e)
+        chosen, rules = self.best_set(warn=False), self.rules()
+        perm = self.settings.get("perm", "yes")
+        if perm != "yes":  # "No": over or under 20 hours this month
+            total = sum(r.get("duration_h") or 0 for r in self.records if r.get("use", True))
+            perm = "no_over" if total > 20 else "no_under"
+        region, url = self.region.get(), self.drive_info.get("form_url", "")
+        discord, drive = self.settings["discord"], self.drive_info.get("link", "")
+        allow, studio = not self.drive_info.get("sending"), self.studio()
+        say = lambda m: self.after(0, self.status.set, m)
+        self.status.set("Full Auto: เปิดฟอร์ม…")
+
+        def work():
+            try:
+                bad = []
+                for l in chosen:
+                    if l.get("source") != "api":  # id read from a picture
+                        new, good = formfill.resolve_video_id(l.get("video_id") or "")
+                        if good:
+                            l["video_id"] = new
+                        else:
+                            bad.append(f"#{l['no']}")
+                if bad:
+                    self.after(0, lambda: self._auto_end("held", [f"ลิงก์ไลฟ์ {', '.join(bad)} เปิดไม่ได้"]))
+                    return
+                ans = formfill.build_answers(chosen, drive, discord, region, perm, rules["max_hours"])
+
+                def approve(info, params):
+                    lines = [f"ส่งไลฟ์รอบ {name}",
+                             f"{len(chosen)} ไลฟ์  •  Average {ans['avg']}  •  ชั่วโมงรวม {ans['duration']}",
+                             f"Discord {discord}  •  Region {region}" + (f"  •  {info['email']}" if info.get("email") else "")]
+                    return autoui.approve(self, "Full Auto • OH CCV Calculator", lines,
+                                          [f"#{l['no']}  Avg {l['avg']}  {l.get('title') or l['video_id']}" for l in chosen])
+                res = studio.open_form(url, lambda q: formfill.match(q, ans), on_status=say, auto={
+                    "period": (s, e), "must": formfill.MUST, "allow": allow, "approve": approve,
+                    "proof": str(SETTINGS.parent / "sent" / name),
+                    "before_send": lambda: self._note_round(sending=time.strftime("%Y-%m-%d %H:%M"))})
+                self.after(0, lambda: self._auto_end(res["state"], res["reasons"], res))
+            except Exception as ex:
+                err = str(ex)
+                self.after(0, lambda: self._auto_end("retry", [err]))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _auto_end(self, state, reasons, res=None):
+        """Finish a Full Auto run: remember what happened and tell you when you need to know."""
+        import autoui
+        s, e, folder = self._full
+        res, name, why = res or {}, dialogs.round_name(s, e), " / ".join(reasons)
+        link = self.drive_info.get("form_url") if self._full_open() else None
+        now = time.strftime("%d/%m %H:%M")
+        over = state in ("sent", "already", "held", "unknown")
+        if over:
+            done = self.settings.setdefault("autopilot_done", [])
+            if name not in done:
+                done.append(name)
+        if over or state in ("wrong_round", "closed"):
+            self._handled(link)
+        if folder.is_dir():
+            if state in ("sent", "already"):
+                self._note_round(submitted=now, sending=None, edit_url=res.get("edit_url"), proof=res.get("proof") or None)
+            elif state == "held":
+                self._note_round(sending=None)
+            elif state in ("wrong_round", "closed"):  # last month's form: keep looking for the new one
+                self._note_round(form_url=None)
+        self._full = None
+        self.remember()
+        try:
+            with open(SETTINGS.parent / "check.log", "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M')} full auto {name}: {state} {why}\n")
+        except OSError:
+            pass
+
+        def show(head, lines, ok=None):
+            autoui.Result(self, "Full Auto • OH CCV Calculator", head, lines, ok, res.get("proof") or (), res.get("edit_url"))
+        if state == "sent":
+            self.status.set(f"Full Auto: ส่งฟอร์มรอบ {name} แล้ว ✓")
+            extra = ["ช่องที่ไม่ได้กรอก (ไม่บังคับ): " + ", ".join(m.strip()[:40] for m in res["missed"])] if res.get("missed") else []
+            return show("ส่งฟอร์มไลฟ์แล้ว", [f"รอบ {name}", "จะมีอีเมลยืนยันจาก Google Forms ส่งไปด้วย",
+                                          "ถ้าอยากแก้ กด แก้คำตอบ ได้จนกว่าฟอร์มจะปิดรับ"] + extra, True)
+        if state == "already":
+            self.status.set(f"Full Auto: รอบ {name} ส่งไปก่อนแล้ว ไม่ส่งซ้ำ")
+            return show("รอบนี้ส่งไปก่อนแล้ว", [f"รอบ {name}", "โปรแกรมไม่ได้ส่งทับให้"])
+        if state == "held":
+            self.status.set(f"Full Auto: ยังไม่ได้ส่งรอบ {name} — {why}")
+            tail = "กรอกรอไว้ในเบราว์เซอร์แล้ว ตรวจแล้วกดส่งเองได้เลย" if res else "แก้แล้วกด 06 กรอกฟอร์ม ในโปรแกรม"
+            return show("ยังไม่ได้ส่งฟอร์ม รอคุณตรวจ", [f"รอบ {name}"] + ["• " + r for r in reasons] + [tail], False)
+        if state == "unknown":
+            self.status.set(f"Full Auto: ไม่แน่ใจว่าส่งรอบ {name} สำเร็จไหม — ตรวจในเบราว์เซอร์")
+            return show("ไม่แน่ใจว่าส่งสำเร็จไหม", [f"รอบ {name}"] + ["• " + r for r in reasons] +
+                        ["เช็คว่ามีอีเมลยืนยันจาก Google Forms ไหม ถ้าไม่มี เปิดฟอร์มแล้วส่งเอง", "โปรแกรมจะไม่กดซ้ำให้"], False)
+
+        # not this time: try again at the next check
+        if state == "retry" or link:  # it opened browser windows: not every 30 minutes
+            self._again_at = time.time() + (2 if state != "wait" else 6) * 3600
+        if state in ("wrong_round", "closed"):
+            self._again_at = 0
+        self.status.set(f"Full Auto: {why} — จะลองใหม่เอง")
+        ending = (today_pt() - e).days >= 4  # the form closes on the 15th PT
+        key = f"{name}|{state}|{today_pt() if ending else ''}"
+        if (ending or state == "retry" or res.get("unsure") or
+                (state == "wait" and not self.settings.get("feed_token"))) and key != self._told:
+            self._told = key
+            tail = "ถ้ารอบนี้คุณส่งเองแล้ว กด เริ่มเดือนใหม่ ในโปรแกรม" if res.get("unsure") else "โปรแกรมจะลองใหม่เองในรอบเช็คถัดไป"
+            return show("ใกล้ปิดรับฟอร์มแล้ว ยังไม่ได้ส่ง" if ending else "ยังส่งฟอร์มไม่ได้",
+                        [f"รอบ {name}"] + ["• " + r for r in reasons] + [tail], False)
+        if self.check_mode:  # opened by the quiet check and there is nothing to do yet
+            self.after(500, self.destroy)
 
     @staticmethod
     def _round_uploaded(folder):
@@ -882,7 +1143,8 @@ class App(ctk.CTk):
                 info = updater.check_latest()
             except Exception as e:
                 if manual:
-                    self.after(0, lambda: messagebox.showwarning(APP_TITLE, f"เช็คอัปเดตไม่ได้: {e}"))
+                    msg = str(e)
+                    self.after(0, lambda: messagebox.showwarning(APP_TITLE, f"เช็คอัปเดตไม่ได้: {msg}"))
                 return
             if info is None:
                 if manual:
@@ -963,7 +1225,8 @@ class App(ctk.CTk):
             return None
         return sorted(best["lives"], key=lambda l: l["no"])
 
-    def drive_upload(self, quiet=False, after=None):
+    def drive_upload(self, quiet=False, after=None, fail=None):
+        fail = fail or (lambda why: None)
         folder = Path(self.folder.get()) if self.folder.get() else None
         if not folder or not folder.is_dir():
             messagebox.showwarning(APP_TITLE, "เลือกโฟลเดอร์ของรอบก่อนครับ")
@@ -973,12 +1236,12 @@ class App(ctk.CTk):
             if not quiet:
                 messagebox.showinfo(APP_TITLE, "ต้องตั้งค่า Google Drive ก่อน (ทำครั้งเดียว)\nเปิดหน้าตั้งค่าให้นะครับ")
                 dialogs.SettingsDialog(self)
-            return
+            return fail("ยังไม่ได้ตั้งค่า Google Drive")
         if self._busy_drive:
-            return
+            return fail("กำลังอัปขึ้น Drive อยู่แล้ว")
         chosen = self.best_set(warn=not quiet)
         if not chosen:
-            return
+            return fail("ไม่มีชุดไลฟ์ที่เข้าเงื่อนไข")
         files = [folder / f for l in chosen for f in l.get("files", []) if (folder / f).exists()]
         no_img = [f"#{l['no']}" for l in chosen if not any((folder / f).exists() for f in l.get("files", []))]
         if no_img and not quiet:
@@ -988,7 +1251,7 @@ class App(ctk.CTk):
         if not files:
             if not quiet:
                 messagebox.showwarning(APP_TITLE, "ไม่พบไฟล์ภาพของชุดไลฟ์ที่เลือก")
-            return
+            return fail("ไม่พบไฟล์ภาพของชุดไลฟ์ที่เลือก")
         if not quiet and not self.drive_parent_id():
             ans = messagebox.askyesnocancel(
                 APP_TITLE, "ยังไม่ได้ตั้งโฟลเดอร์ปลายทางใน Drive\n\n"
@@ -1022,7 +1285,7 @@ class App(ctk.CTk):
                                        after and after()))
             except Exception as e:
                 msg = str(e)
-                self.after(0, lambda: self._drive_fail(msg, quiet))
+                self.after(0, lambda: (self._drive_fail(msg, quiet), fail(msg)))
         threading.Thread(target=work, daemon=True).start()
 
     def _drive_done(self, fid, link, quiet, n=0, removed=0):
@@ -1504,6 +1767,9 @@ def run_check():
         log(f"{name} done or outside the submission days → exit, next check in {checkloop.EVERY_HOURS} h")
         return False
     state, link = checkloop.wait_for_alert(st, discord_link.find_youtube_form, log=log)
+    if state == "none" and st.get("autopilot_submit") and (today_pt() - e).days >= 4:
+        log(f"{name}: not sent yet and the form closes soon → open and say so")
+        return True
     if state == "none":
         log(f"no new announcement → exit, next check in {checkloop.EVERY_HOURS} h")
         return False
@@ -1519,6 +1785,7 @@ if __name__ == "__main__":
         if not run_check():
             sys.exit(0)
         app = App()  # Autopilot starts by itself a few seconds after opening
+        app.check_mode = True
         app.iconify()
     else:
         checkloop.hold_instance(INSTANCE_PORT)
